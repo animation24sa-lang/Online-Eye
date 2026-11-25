@@ -185,11 +185,12 @@ function switchMsgr(id) {
   document.body.classList.toggle('other-msgr', id !== 'telegram');
   if (id === 'telegram') {
     $('#net').style.display = S.guest ? 'none' : '';
-    $('#count').textContent = S.order.length ? ` ${S.order.length}` : '';
     $('#guest-banner').hidden = !S.guest;
+    // Always rebuild the people list — it was replaced by the other messenger's placeholder.
+    renderList(true);
     if (S.view === 'archive') openArchive();
-    else if (S.selected != null) select(S.selected, S.tab);
-    else { renderList(true); renderDetail('full'); }
+    else if (S.selected != null && personOf(S.selected)) select(S.selected, S.tab);
+    else { S.selected = null; renderDetail('full'); }
   } else {
     renderOtherMsgr(id);
   }

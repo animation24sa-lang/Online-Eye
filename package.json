@@ -1,7 +1,7 @@
 {
   "name": "online-eye",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Online Eye - Telegram online status tracker (Windows + Android)",
   "license": "MIT",
   "scripts": {
