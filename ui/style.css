@@ -747,3 +747,21 @@ body.mobile #tb-full, body.mobile #tb-max { display: none; }
 .range:active::-webkit-slider-thumb { transform: scale(1.15); }
 .range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 3px solid var(--surface); }
 #a-volmode { margin-bottom: 8px; }
+
+/* linking devices */
+.howto { margin: 0 0 6px; border-radius: 12px; background: var(--surface2); border: 1px solid var(--border); }
+.howto summary { list-style: none; cursor: pointer; padding: 9px 12px; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.howto summary::-webkit-details-marker { display: none; }
+.howto summary .ic { width: 14px; height: 14px; color: var(--faint); transition: transform .2s; }
+.howto[open] summary .ic { transform: rotate(90deg); }
+.howto ol { margin: 0 14px 12px 32px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.howto li { margin: 4px 0; }
+.howto b { color: var(--text); }
+.host-box { margin: 2px 0 8px; padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(var(--accent-rgb), .35); background: rgba(var(--accent-rgb), .06); animation: fadeIn .3s; }
+.host-box[hidden] { display: none; }
+.host-line { font-size: 13px; margin: 3px 0; }
+.host-line .good { color: var(--accent); }
+.host-line .warn { color: #f5a524; font-weight: 600; }
+.host-line .bad { color: var(--danger); }
+.sub-sec { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 14px 0 8px; }
+.input.ok-flash { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .15); }

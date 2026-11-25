@@ -28,6 +28,10 @@ pub struct Settings {
     pub server_on: bool,
     pub server_url: String,
     pub server_token: String,
+    /// "Work as a server": share this device's journal with the user's other devices.
+    pub host_on: bool,
+    pub host_port: u16,
+    pub host_token: String,
 }
 
 impl Default for Settings {
@@ -45,6 +49,9 @@ impl Default for Settings {
             server_on: false,
             server_url: String::new(),
             server_token: String::new(),
+            host_on: false,
+            host_port: 8787,
+            host_token: String::new(),
         }
     }
 }
@@ -248,6 +255,25 @@ impl AccountDir {
 
     pub fn append_remote(&self, id: i64, events: &[Event]) {
         append_events(&self.remote_log(id), events);
+    }
+
+    /// People removed from the list, with the time of removal (ms). Linked devices use
+    /// this so a person removed on one device is not brought back by another.
+    pub fn load_removed(&self) -> HashMap<i64, i64> {
+        load_json(&self.0.join("removed.json"))
+    }
+
+    pub fn mark_removed(&self, id: i64, t: i64) {
+        let mut m = self.load_removed();
+        m.insert(id, t);
+        let _ = save_json(&self.0.join("removed.json"), &m);
+    }
+
+    pub fn unmark_removed(&self, id: i64) {
+        let mut m = self.load_removed();
+        if m.remove(&id).is_some() {
+            let _ = save_json(&self.0.join("removed.json"), &m);
+        }
     }
 
     pub fn remote_state_path(&self) -> PathBuf {

@@ -1509,10 +1509,22 @@ function openSettings() {
           <button class="btn ghost" id="s-test">${ic('i-bell')} Проверить</button>
         </div>
         <input type="file" id="s-file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac" hidden>`}
-      ${guest ? '' : `<div class="sec">Запись 24/7 · сервер</div>
-        <p class="note-small" style="margin:0 0 10px">Выключенный телефон или компьютер ничего записать не может. Для круглосуточного журнала запустите <b>Online Eye Server</b> на машине, которая работает всегда (VPS, Raspberry Pi, домашний ПК) — инструкция в README. Приложение само подтянет всё, что пропустило.</p>
-        <label class="field"><span>Адрес сервера</span><input class="input" id="srv-url" placeholder="https://my-server.example:8787" autocomplete="off" spellcheck="false" value="${esc(S.settings.server_url || '')}"></label>
-        <label class="field"><span>Токен</span><input class="input mono" id="srv-token" placeholder="online-eye-server token" autocomplete="off" spellcheck="false" value="${esc(S.settings.server_token || '')}"></label>
+      ${guest ? '' : `<div class="sec">Связь устройств · запись 24/7</div>
+        <p class="note-small" style="margin:0 0 8px">Свяжите телефон и компьютер: устройство, которое всегда включено, работает как сервер, а остальные забирают с него журнал и список людей — даже за время, когда были выключены. Бесплатно, через Tailscale.</p>
+        <details class="howto"><summary>${ic('i-chev')} Как связать через Tailscale — 2 минуты</summary>
+          <ol>
+            <li>Установите <b>Tailscale</b> на компьютер и на телефон — <a class="link" data-open="https://tailscale.com/download">tailscale.com/download</a> — и войдите в обоих одним аккаунтом (Google, Microsoft или Apple). Это бесплатно.</li>
+            <li>На устройстве, которое всегда включено, поставьте галочку <b>«Работать как сервер»</b>.</li>
+            <li>Нажмите <b>«Отправить в Избранное»</b> — код подключения придёт вам в Telegram.</li>
+            <li>На другом устройстве откройте Избранное в Telegram, скопируйте код, вставьте его ниже в «Подключиться» и нажмите <b>«Подключить»</b>.</li>
+          </ol>
+        </details>
+        <div class="toggle-row"><div>Работать как сервер<small>Другие ваши устройства будут получать отсюда журнал и список людей</small></div><button class="switch ${S.settings.host_on ? 'on' : ''}" id="host-on"></button></div>
+        <div id="host-box" class="host-box" ${S.settings.host_on ? '' : 'hidden'}></div>
+        <div class="sub-sec">Подключиться к другому устройству или серверу</div>
+        <label class="field"><span>Код подключения</span><input class="input mono" id="srv-code" placeholder="вставьте код: http://100.x.x.x:8787#xxxx-xxxx-xxxx" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>Адрес</span><input class="input" id="srv-url" placeholder="http://100.x.x.x:8787" autocomplete="off" spellcheck="false" value="${esc(S.settings.server_url || '')}"></label>
+        <label class="field"><span>Токен</span><input class="input mono" id="srv-token" placeholder="xxxx-xxxx-xxxx" autocomplete="off" spellcheck="false" value="${esc(S.settings.server_token || '')}"></label>
         <div class="row-btns" style="margin-top:0">
           <button class="btn ghost" id="srv-check">Проверить</button>
           <button class="btn ${S.settings.server_on ? 'danger' : 'primary'}" id="srv-toggle">${S.settings.server_on ? 'Отключить' : 'Подключить'}</button>
@@ -1591,12 +1603,81 @@ function openSettings() {
   if (folder) folder.onclick = () => invoke('open_data_dir').catch(e => toast(errText(e), 'err'));
   const arch = $('#s-archive', m.el);
   if (arch) arch.onclick = () => { m.close(); openArchive(); };
-  // ---- 24/7 server
+  // ---- this device as a server
+  const hostBox = $('#host-box', m.el);
+  const drawHost = async () => {
+    if (!hostBox) return;
+    let h;
+    try { h = await invoke('host_info'); } catch (e) { hostBox.innerHTML = `<div class="note-small">${esc(errText(e))}</div>`; return; }
+    hostBox.hidden = !h.on;
+    if (!h.on) return;
+    const ts = h.addrs.find(a => a.kind === 'tailscale');
+    const lan = h.addrs.filter(a => a.kind !== 'tailscale');
+    const state = h.error ? `<span class="bad">✕ ${esc(h.error)}</span>` : h.running ? '<span class="good">● Сервер работает</span>' : '<span>запуск…</span>';
+    hostBox.innerHTML = `
+      <div class="host-line">${state}</div>
+      <div class="host-line">${ts ? `<span class="good">✓ Tailscale: <b class="mono">${esc(ts.ip)}</b></span>` : `<span class="warn">Tailscale не найден</span> — <a class="link" data-open="https://tailscale.com/download">установите</a> и войдите тем же аккаунтом, что и на другом устройстве. Пока работает только в одной Wi-Fi-сети.`}</div>
+      ${lan.length ? `<div class="host-line muted">В домашней сети: ${lan.map(a => `<span class="mono">${esc(a.ip)}</span>`).join(', ')}</div>` : ''}
+      <label class="field" style="margin-top:8px"><span>Код подключения для другого устройства</span>
+        <input class="input mono" id="host-code" readonly value="${esc(h.code || '')}"></label>
+      <div class="row-btns" style="margin-top:0">
+        <button class="btn primary" id="host-send">${ic('i-arrow')} Отправить в Избранное</button>
+        <button class="btn ghost" id="host-copy">Копировать</button>
+        <button class="btn ghost" id="host-new" title="Старый код перестанет работать">Новый код</button>
+      </div>
+      ${S.platform === 'android' ? '<p class="note-small">Держите телефон на зарядке и не закрывайте уведомление «Online Eye наблюдает».</p>' : '<p class="note-small">Если Windows спросит про брандмауэр — нажмите «Разрешить доступ». Компьютер не должен уходить в сон.</p>'}`;
+    $('#host-copy', hostBox).onclick = async () => {
+      const inp = $('#host-code', hostBox);
+      try { await navigator.clipboard.writeText(inp.value); toast('Код скопирован', 'ok'); }
+      catch { inp.select(); document.execCommand('copy'); toast('Код скопирован', 'ok'); }
+    };
+    const send = $('#host-send', hostBox);
+    send.onclick = () => busy(send, async () => {
+      try {
+        await invoke('send_to_saved', { text: `Online Eye — код подключения:\n${h.code}\n\nВставьте его на другом устройстве: Настройки → Связь устройств → Подключиться.` });
+        toast('Код отправлен в «Избранное» Telegram', 'ok');
+      } catch (e) { toast(errText(e), 'err'); }
+    });
+    const nw = $('#host-new', hostBox);
+    nw.onclick = async () => {
+      if (!(await confirmDlg('Новый код?', 'Устройства со старым кодом перестанут получать журнал, пока вы не введёте на них новый.', 'Создать', false))) return;
+      try { await invoke('host_new_token'); drawHost(); } catch (e) { toast(errText(e), 'err'); }
+    };
+  };
+  const hostOn = $('#host-on', m.el);
+  if (hostOn) {
+    hostOn.onclick = async () => {
+      const v = !S.settings.host_on;
+      hostOn.classList.toggle('on', v);
+      try {
+        await invoke('set_setting', { key: 'host_on', value: v });
+        S.settings.host_on = v;
+        setTimeout(drawHost, 700);
+        if (!v) hostBox.hidden = true;
+      } catch (e) { hostOn.classList.toggle('on', !v); toast(errText(e), 'err'); }
+    };
+    if (S.settings.host_on) drawHost();
+  }
+  // paste a connect code: http://IP:PORT#TOKEN  (or "address token")
+  const codeIn = $('#srv-code', m.el);
+  if (codeIn) codeIn.oninput = () => {
+    const v = codeIn.value.trim();
+    const m1 = v.match(/(https?:\/\/[^\s#]+)#([\w-]{8,})/) || v.match(/(\S+:\d+)\s+([\w-]{8,})/);
+    if (m1) {
+      $('#srv-url', m.el).value = m1[1];
+      $('#srv-token', m.el).value = m1[2];
+      codeIn.classList.add('ok-flash');
+      setTimeout(() => codeIn.classList.remove('ok-flash'), 900);
+    }
+  };
+
+  // ---- connect to another device / server
   const srvStatus = $('#srv-status', m.el);
   const showSrv = (html, kind = '') => { if (srvStatus) srvStatus.innerHTML = `<span style="color:${kind === 'ok' ? 'var(--accent)' : kind === 'err' ? 'var(--danger)' : 'inherit'}">${html}</span>`; };
   const describe = v => {
     const tg = { ok: 'Telegram подключён', not_logged_in: 'на сервере не выполнен вход в Telegram — запустите <span class="mono">online-eye-server login</span>', offline: 'сервер не может достучаться до Telegram', session_ended: 'сессия на сервере завершена — выполните login заново' }[v.telegram] || v.telegram;
-    return `Сервер ${esc(v.version)} · ${tg}${v.me ? ' · аккаунт ' + esc(v.me.name) : ''} · следит за ${v.targets}`;
+    const who = v.kind === 'app' ? `Online Eye на ${esc(v.device || 'устройстве')}` : `Сервер ${esc(v.version)}`;
+    return `${who} · ${tg}${v.me ? ' · аккаунт ' + esc(v.me.name) : ''} · следит за ${v.targets}`;
   };
   const srvCheck = async () => {
     const url = $('#srv-url', m.el).value.trim(), token = $('#srv-token', m.el).value.trim();
@@ -1618,7 +1699,7 @@ function openSettings() {
       await save('server_url', $('#srv-url', m.el).value.trim());
       await save('server_token', $('#srv-token', m.el).value.trim());
       await save('server_on', true);
-      try { await invoke('server_sync'); showSrv(describe(v) + ' · синхронизировано', 'ok'); toast('Сервер подключён — журнал пишется круглосуточно', 'ok'); }
+      try { await invoke('server_sync'); showSrv(describe(v) + ' · синхронизировано', 'ok'); toast('Устройства связаны — журнал и список людей синхронизируются', 'ok'); }
       catch (e) { showSrv(esc(errText(e)), 'err'); }
     }
     setTimeout(() => {

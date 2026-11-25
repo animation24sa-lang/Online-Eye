@@ -1,6 +1,8 @@
 ﻿#[cfg(target_os = "android")]
 mod android;
+mod api;
 mod guest;
+mod host;
 mod notify;
 mod session;
 mod sound;
@@ -47,6 +49,11 @@ pub struct Core {
     pub contacts: Mutex<HashMap<i64, Target>>,
     pub sync: Mutex<SyncStatus>,
     pub sync_wake: Notify,
+    /// Built-in server ("work as a server"), if running.
+    pub host: Mutex<Option<Arc<tiny_http::Server>>>,
+    pub host_err: Mutex<Option<String>>,
+    /// People from other devices that could not be validated (not retried this run).
+    pub sync_skip: Mutex<std::collections::HashSet<i64>>,
 }
 
 #[derive(Default, Clone, Serialize)]
@@ -268,6 +275,7 @@ async fn finish_login(app: &AppHandle, me: Me) -> Result<(), String> {
     *core.login.lock().await = Login::default();
     tg::activate_account(&core, &id.to_string());
     tg::start_tracking(app);
+    host::apply(app);
     if !guest_names.is_empty() {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -424,7 +432,7 @@ async fn search_global(app: AppHandle, query: String) -> Result<Vec<TargetView>,
     .await
 }
 
-fn add_resolved(app: &AppHandle, t: Target, status: Option<tl::enums::UserStatus>) -> Result<TargetView, String> {
+pub(crate) fn add_resolved(app: &AppHandle, t: Target, status: Option<tl::enums::UserStatus>) -> Result<TargetView, String> {
     let core = core(app);
     let acc = core.acc.lock().unwrap().clone().ok_or("Сначала войдите в аккаунт")?;
     {
@@ -436,6 +444,8 @@ fn add_resolved(app: &AppHandle, t: Target, status: Option<tl::enums::UserStatus
         acc.save_targets(&targets)?;
     }
     acc.remember(std::slice::from_ref(&t));
+    acc.unmark_removed(t.id);
+    core.sync_skip.lock().unwrap().remove(&t.id);
     if !t.guest {
         let log = acc.read_log(t.id);
         core.live
@@ -466,7 +476,7 @@ async fn add_contact(app: AppHandle, id: i64) -> Result<TargetView, String> {
 }
 
 /// Resolve "@user", "t.me/user" or a phone number with the logged-in account.
-async fn resolve(app: &AppHandle, q: String, is_phone: bool) -> Result<(Target, Option<tl::enums::UserStatus>), String> {
+pub(crate) async fn resolve(app: &AppHandle, q: String, is_phone: bool) -> Result<(Target, Option<tl::enums::UserStatus>), String> {
     let app = app.clone();
     guarded(async move {
         let core = core(&app);
@@ -550,18 +560,29 @@ async fn add_target(app: AppHandle, query: String) -> Result<TargetView, String>
     add_resolved(&app, t, st)
 }
 
-#[tauri::command]
-fn remove_target(app: AppHandle, id: i64) -> Result<(), String> {
-    let core = core(&app);
-    let acc = core.acc.lock().unwrap().clone().ok_or("Нет аккаунта")?;
+/// Removes a person from this device's list (remembering when, for linked devices).
+pub(crate) fn remove_local(app: &AppHandle, id: i64) {
+    let core = core(app);
+    let Some(acc) = core.acc.lock().unwrap().clone() else {
+        return;
+    };
     {
         let mut targets = core.targets.lock().unwrap();
+        if !targets.iter().any(|t| t.id == id) {
+            return;
+        }
         targets.retain(|t| t.id != id);
-        acc.save_targets(&targets)?;
+        let _ = acc.save_targets(&targets);
     }
+    acc.mark_removed(id, now_ms());
     core.live.lock().unwrap().remove(&id);
+    refresh_tray(app);
+}
+
+#[tauri::command]
+fn remove_target(app: AppHandle, id: i64) -> Result<(), String> {
+    remove_local(&app, id);
     sync::remove_remote(&app, id);
-    refresh_tray(&app);
     Ok(())
 }
 
@@ -726,6 +747,8 @@ fn set_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<
             "server_on" => s.server_on = value.as_bool().unwrap_or(false),
             "server_url" => s.server_url = value.as_str().map(sync::normalize_url).unwrap_or_default(),
             "server_token" => s.server_token = value.as_str().unwrap_or("").trim().to_string(),
+            "host_on" => s.host_on = value.as_bool().unwrap_or(false),
+            "host_port" => s.host_port = value.as_u64().unwrap_or(8787).clamp(1024, 65535) as u16,
             "autostart" => {
                 let on = value.as_bool().unwrap_or(true);
                 s.autostart = on;
@@ -739,7 +762,32 @@ fn set_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<
     if key.starts_with("server_") {
         core.sync_wake.notify_one();
     }
-    core.save_cfg()
+    core.save_cfg()?;
+    if key.starts_with("host_") {
+        let app = app.clone();
+        std::thread::spawn(move || host::apply(&app));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn host_info(app: AppHandle) -> host::HostInfo {
+    host::info(&app)
+}
+
+#[tauri::command]
+fn host_new_token(app: AppHandle) -> Result<host::HostInfo, String> {
+    let core = core(&app);
+    core.cfg.lock().unwrap().settings.host_token = host::new_token();
+    core.save_cfg()?;
+    host::apply(&app);
+    Ok(host::info(&app))
+}
+
+#[tauri::command]
+async fn send_to_saved(app: AppHandle, text: String) -> Result<(), String> {
+    let app2 = app.clone();
+    guarded(async move { host::send_to_saved(&app2, text).await }).await
 }
 
 #[tauri::command]
@@ -1023,6 +1071,9 @@ pub fn run() {
                 contacts: Mutex::new(HashMap::new()),
                 sync: Mutex::new(SyncStatus::default()),
                 sync_wake: Notify::new(),
+                host: Mutex::new(None),
+                host_err: Mutex::new(None),
+                sync_skip: Mutex::new(Default::default()),
             });
             app.manage(core.clone());
 
@@ -1059,6 +1110,7 @@ pub fn run() {
                 tg::activate_account(&core, "guest");
             }
             sync::start(app.handle());
+            host::apply(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1112,6 +1164,9 @@ pub fn run() {
             server_check,
             server_sync,
             server_status,
+            host_info,
+            host_new_token,
+            send_to_saved,
             win_minimize,
             win_maximize,
             win_fullscreen,

@@ -14,6 +14,8 @@
 //! Data lives in ./data (or $OE_DATA): server.json, session.json, targets.json, logs/.
 #![allow(dead_code)]
 
+#[path = "../../src-tauri/src/api.rs"]
+mod api;
 #[path = "../../src-tauri/src/session.rs"]
 mod session;
 #[path = "../../src-tauri/src/store.rs"]
@@ -22,7 +24,7 @@ mod store;
 mod tracker;
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -294,6 +296,7 @@ impl Srv {
             .unwrap()
             .insert(t.id, TState { live: Live::Unknown, last: log.last().cloned(), reg: tracker::last_reg(&log) });
         println!("[{}] + {} {}", clock(), t.name, t.username.as_deref().map(|u| format!("(@{u})")).unwrap_or_default());
+        self.acc.unmark_removed(t.id);
         targets.push(t);
         let _ = self.acc.save_targets(&targets);
         self.acc.remember(&targets);
@@ -466,12 +469,21 @@ async fn resolve(srv: &Srv, query: &str) -> Result<Target, String> {
 
 /// Adds people sent by an app. Access hashes are per-account, so each new entry is
 /// checked with this server's session and re-resolved by username if needed.
-async fn upsert(srv: &Srv, incoming: Vec<TargetIn>) -> Value {
+/// Someone removed here after the device added them is "rejected" (the device drops them).
+async fn upsert(srv: &Srv, incoming: Vec<api::TargetIn>) -> Value {
     let known: Vec<i64> = srv.targets.lock().unwrap().iter().map(|t| t.id).collect();
-    let fresh: Vec<TargetIn> = incoming.into_iter().filter(|t| !known.contains(&t.id) && t.id > 0).collect();
+    let removed = srv.acc.load_removed();
+    let mut rejected = Vec::new();
+    let mut fresh = Vec::new();
+    for t in incoming.into_iter().filter(|t| !known.contains(&t.id) && t.id > 0) {
+        match removed.get(&t.id) {
+            Some(&r) if t.added <= r => rejected.push(t.id),
+            _ => fresh.push(t),
+        }
+    }
     let (mut added, mut failed) = (0, Vec::new());
     let Some(client) = srv.client() else {
-        return json!({ "added": 0, "failed": fresh.iter().map(|t| t.id).collect::<Vec<_>>(), "error": "Сервер не вошёл в Telegram" });
+        return json!({ "added": 0, "failed": fresh.iter().map(|t| t.id).collect::<Vec<_>>(), "rejected": rejected, "error": "Сервер не вошёл в Telegram" });
     };
     for t in fresh {
         let check = tl::functions::users::GetUsers {
@@ -490,7 +502,10 @@ async fn upsert(srv: &Srv, incoming: Vec<TargetIn>) -> Value {
             }
         }
         match got {
-            Some(target) => {
+            Some(mut target) => {
+                if t.added > 0 {
+                    target.added = t.added;
+                }
                 if srv.add(target) {
                     added += 1;
                 }
@@ -498,132 +513,71 @@ async fn upsert(srv: &Srv, incoming: Vec<TargetIn>) -> Value {
             None => failed.push(t.id),
         }
     }
-    json!({ "added": added, "failed": failed })
-}
-
-#[derive(Deserialize)]
-struct TargetIn {
-    id: i64,
-    #[serde(default)]
-    access_hash: i64,
-    #[serde(default)]
-    username: Option<String>,
+    json!({ "added": added, "failed": failed, "rejected": rejected })
 }
 
 /* ---------------- HTTP API ---------------- */
 
-fn ct_eq(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+struct SrvHost {
+    srv: Arc<Srv>,
+    rt: tokio::runtime::Handle,
 }
 
-fn route(srv: &Srv, rt: &tokio::runtime::Handle, method: &tiny_http::Method, path: &str, query: &str, body: &str) -> (u16, Value) {
-    use tiny_http::Method::*;
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    let param = |k: &str| {
-        query.split('&').find_map(|kv| kv.split_once('=').filter(|(a, _)| *a == k).map(|(_, v)| v.to_string()))
-    };
-    match (method, parts.as_slice()) {
-        (Get, ["api", "status"]) => {
-            let c = srv.cfg.lock().unwrap().clone();
-            (200, json!({
-                "ok": true,
-                "version": VERSION,
-                "telegram": *srv.telegram.lock().unwrap(),
-                "me": c.me,
-                "targets": srv.targets.lock().unwrap().len(),
-                "interval_ms": c.interval_ms,
-                "now": now_ms(),
-            }))
-        }
-        (Get, ["api", "targets"]) => {
-            let live = srv.live.lock().unwrap();
-            let list: Vec<Value> = srv
-                .targets
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|t| {
-                    let st = live.get(&t.id);
-                    json!({
-                        "id": t.id, "name": t.name, "username": t.username,
-                        "status": st.map(|s| tracker::view(&s.live)), "reg": st.and_then(|s| s.reg),
-                    })
-                })
-                .collect();
-            (200, json!(list))
-        }
-        (Put, ["api", "targets"]) => match serde_json::from_str::<Vec<TargetIn>>(body) {
-            Ok(list) => (200, rt.block_on(upsert(srv, list))),
-            Err(_) => (400, json!({ "error": "ожидается список [{id, access_hash, username}]" })),
-        },
-        (Post, ["api", "targets"]) => {
-            let q = serde_json::from_str::<Value>(body).ok().and_then(|v| v["query"].as_str().map(str::to_string));
-            let Some(q) = q else {
-                return (400, json!({ "error": "нужно поле query" }));
-            };
-            match rt.block_on(resolve(srv, &q)) {
-                Ok(t) => {
-                    let id = t.id;
-                    srv.add(t);
-                    (200, json!({ "id": id }))
-                }
-                Err(e) => (404, json!({ "error": e })),
-            }
-        }
-        (Delete, ["api", "targets", id]) => {
-            let Ok(id) = id.parse::<i64>() else {
-                return (400, json!({ "error": "bad id" }));
-            };
-            let mut targets = srv.targets.lock().unwrap();
-            targets.retain(|t| t.id != id);
-            let _ = srv.acc.save_targets(&targets);
-            srv.live.lock().unwrap().remove(&id);
-            (200, json!({ "ok": true }))
-        }
-        (Get, ["api", "log", id]) => {
-            let Ok(id) = id.parse::<i64>() else {
-                return (400, json!({ "error": "bad id" }));
-            };
-            let since: i64 = param("since").and_then(|v| v.parse().ok()).unwrap_or(0);
-            let events: Vec<_> = srv.acc.read_log(id).into_iter().filter(|e| e.t > since).collect();
-            let online = matches!(srv.live.lock().unwrap().get(&id).map(|s| s.live), Some(Live::Online { .. }));
-            (200, json!({ "events": events, "online": online, "now": now_ms() }))
-        }
-        _ => (404, json!({ "error": "not found" })),
+impl api::Host for SrvHost {
+    fn token(&self) -> String {
+        self.srv.cfg.lock().unwrap().token.clone()
     }
-}
-
-fn serve(server: tiny_http::Server, srv: Arc<Srv>, rt: tokio::runtime::Handle) {
-    for mut req in server.incoming_requests() {
-        let srv = srv.clone();
-        let rt = rt.clone();
-        std::thread::spawn(move || {
-            let url = req.url().to_string();
-            let (path, query) = url.split_once('?').unwrap_or((&url, ""));
-            let (code, value) = if path == "/" {
-                (200, json!({ "app": "Online Eye server", "version": VERSION }))
-            } else {
-                let token = srv.cfg.lock().unwrap().token.clone();
-                let auth = req
-                    .headers()
-                    .iter()
-                    .find(|h| h.field.equiv("Authorization"))
-                    .map(|h| h.value.as_str().to_string())
-                    .unwrap_or_default();
-                if !ct_eq(auth.strip_prefix("Bearer ").unwrap_or(""), &token) {
-                    (401, json!({ "error": "unauthorized" }))
-                } else {
-                    let mut body = String::new();
-                    let _ = req.as_reader().take(2 * 1024 * 1024).read_to_string(&mut body);
-                    let method = req.method().clone();
-                    route(&srv, &rt, &method, path, query, &body)
-                }
-            };
-            let resp = tiny_http::Response::from_string(value.to_string())
-                .with_status_code(code)
-                .with_header("Content-Type: application/json; charset=utf-8".parse::<tiny_http::Header>().unwrap());
-            let _ = req.respond(resp);
-        });
+    fn status(&self) -> Value {
+        let c = self.srv.cfg.lock().unwrap().clone();
+        json!({
+            "ok": true,
+            "kind": "server",
+            "version": VERSION,
+            "telegram": *self.srv.telegram.lock().unwrap(),
+            "me": c.me,
+            "targets": self.srv.targets.lock().unwrap().len(),
+            "interval_ms": c.interval_ms,
+            "now": now_ms(),
+        })
+    }
+    fn targets(&self) -> Value {
+        let targets = self.srv.targets.lock().unwrap().clone();
+        let live = self.srv.live.lock().unwrap();
+        let list: Vec<Value> = targets
+            .iter()
+            .map(|t| {
+                let st = live.get(&t.id);
+                json!({
+                    "id": t.id, "access_hash": t.access_hash, "name": t.name, "username": t.username, "added": t.added,
+                    "status": st.map(|s| tracker::view(&s.live)), "reg": st.and_then(|s| s.reg),
+                })
+            })
+            .collect();
+        json!({ "targets": list, "removed": self.srv.acc.load_removed() })
+    }
+    fn upsert(&self, list: Vec<api::TargetIn>) -> Value {
+        self.rt.block_on(upsert(&self.srv, list))
+    }
+    fn add_query(&self, query: &str) -> Result<i64, String> {
+        let t = self.rt.block_on(resolve(&self.srv, query))?;
+        let id = t.id;
+        self.srv.add(t);
+        Ok(id)
+    }
+    fn remove(&self, id: i64) {
+        let mut targets = self.srv.targets.lock().unwrap();
+        if let Some(t) = targets.iter().find(|t| t.id == id) {
+            println!("[{}] - {}", clock(), t.name);
+        }
+        targets.retain(|t| t.id != id);
+        let _ = self.srv.acc.save_targets(&targets);
+        self.srv.live.lock().unwrap().remove(&id);
+        self.srv.acc.mark_removed(id, now_ms());
+    }
+    fn log(&self, id: i64, since: i64) -> Value {
+        let events: Vec<_> = self.srv.acc.read_log(id).into_iter().filter(|e| e.t > since).collect();
+        let online = matches!(self.srv.live.lock().unwrap().get(&id).map(|s| s.live), Some(Live::Online { .. }));
+        json!({ "events": events, "online": online, "now": now_ms() })
     }
 }
 
@@ -649,15 +603,11 @@ async fn run(dir: PathBuf, rt: tokio::runtime::Handle) -> Result<(), String> {
         telegram: Mutex::new("not_logged_in"),
     });
 
-    let server = tiny_http::Server::http(("0.0.0.0", cfg.port)).map_err(|e| format!("Порт {} занят? {e}", cfg.port))?;
+    let _server = api::start(cfg.port, Arc::new(SrvHost { srv: srv.clone(), rt }))?;
     println!("Online Eye Server {VERSION}");
     println!("  API:    http://0.0.0.0:{}  (в приложении укажите адрес этой машины)", cfg.port);
     println!("  Токен:  {}", cfg.token);
     println!("  Данные: {}", dir.display());
-    {
-        let srv = srv.clone();
-        std::thread::spawn(move || serve(server, srv, rt));
-    }
 
     if cfg.api_id == 0 || cfg.api_hash.len() != 32 || !dir.join("session.json").exists() {
         println!("\nВход в Telegram не выполнен. Остановите сервер и запустите: online-eye-server login");

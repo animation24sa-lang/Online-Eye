@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
+use crate::api::TargetIn;
 use crate::store::{self, now_ms, AccountDir, Event};
 use crate::tg::core;
 
@@ -94,7 +95,17 @@ fn settings(app: &AppHandle) -> (bool, String, String) {
     (s.server_on && !s.server_url.is_empty() && c.me.is_some(), s.server_url.clone(), s.server_token.clone())
 }
 
-/// One sync round: push people, pull new server events. Returns ids that changed.
+/// What one round brought back from the other device.
+struct Round {
+    changed: Vec<i64>,
+    theirs: Vec<TargetIn>,
+    their_removed: HashMap<i64, i64>,
+    rejected: Vec<i64>,
+}
+
+/// One sync round with the other device / server:
+/// 1. push our people, 2. pull their people (+ who they removed), 3. pull new journal events.
+/// Returns ids whose journal changed.
 pub async fn sync_once(app: &AppHandle) -> Result<Vec<i64>, String> {
     let (on, url, token) = settings(app);
     if !on {
@@ -103,19 +114,39 @@ pub async fn sync_once(app: &AppHandle) -> Result<Vec<i64>, String> {
     let core = core(app);
     let acc = core.acc.lock().unwrap().clone().ok_or("Нет аккаунта")?;
     let targets: Vec<_> = core.targets.lock().unwrap().iter().filter(|t| !t.guest).cloned().collect();
-    let res = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<i64>, String> {
+    let acc2 = acc.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || -> Result<Round, String> {
+        let acc = acc2;
         let base = normalize_url(&url);
         let auth = format!("Bearer {}", token.trim());
         let list: Vec<Value> = targets
             .iter()
-            .map(|t| json!({ "id": t.id, "access_hash": t.access_hash, "username": t.username, "name": t.name }))
+            .map(|t| json!({ "id": t.id, "access_hash": t.access_hash, "username": t.username, "name": t.name, "added": t.added }))
             .collect();
-        agent()
+        let put = agent()
             .put(&format!("{base}/api/targets"))
             .set("Authorization", &auth)
             .set("Content-Type", "application/json")
             .send_string(&Value::Array(list).to_string())
-            .map_err(http_err)?;
+            .map_err(http_err)?
+            .into_string()
+            .unwrap_or_default();
+        let rejected: Vec<i64> = serde_json::from_str::<Value>(&put)
+            .ok()
+            .and_then(|v| serde_json::from_value(v["rejected"].clone()).ok())
+            .unwrap_or_default();
+
+        // Their list. Old servers answer with a bare array without access hashes.
+        let tv = get(&format!("{base}/api/targets"), &token)?;
+        let (theirs, their_removed) = if tv.is_object() {
+            (
+                serde_json::from_value::<Vec<TargetIn>>(tv["targets"].clone()).unwrap_or_default(),
+                serde_json::from_value::<HashMap<i64, i64>>(tv["removed"].clone()).unwrap_or_default(),
+            )
+        } else {
+            (Vec::new(), HashMap::new())
+        };
+
         let mut state = load_state(&acc);
         let mut changed = Vec::new();
         for t in &targets {
@@ -132,10 +163,32 @@ pub async fn sync_once(app: &AppHandle) -> Result<Vec<i64>, String> {
             state.insert(t.id, RemoteState { at: v["now"].as_i64().unwrap_or_else(now_ms), floor: st.floor });
         }
         save_state(&acc, &state);
-        Ok(changed)
+        Ok(Round { changed, theirs, their_removed, rejected })
     })
     .await
     .map_err(|_| "Внутренняя ошибка синхронизации".to_string())?;
+
+    let res = match res {
+        Ok(round) => {
+            // People removed on the other device after we added them: drop them here too.
+            let mine: Vec<(i64, i64)> = core.targets.lock().unwrap().iter().map(|t| (t.id, t.added)).collect();
+            let mut list_changed = false;
+            for (id, added) in mine {
+                let gone = round.rejected.contains(&id) || round.their_removed.get(&id).is_some_and(|&r| added < r);
+                if gone {
+                    crate::remove_local(app, id);
+                    list_changed = true;
+                }
+            }
+            // People the other device has and we don't.
+            let (added, _, _) = crate::host::import(app, round.theirs).await;
+            if list_changed && added.is_empty() {
+                let _ = app.emit("targets", ());
+            }
+            Ok(round.changed)
+        }
+        Err(e) => Err(e),
+    };
 
     let mut status = core.sync.lock().unwrap();
     match &res {
@@ -151,6 +204,7 @@ pub async fn sync_once(app: &AppHandle) -> Result<Vec<i64>, String> {
             let _ = app.emit("synced", json!({ "ids": ids }));
         }
     }
+    let _ = acc;
     res
 }
 

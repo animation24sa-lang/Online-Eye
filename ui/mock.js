@@ -37,7 +37,7 @@ const state = () => ({
   stage, guest, has_api: true, custom_sound: false,
   platform: location.search.includes('android') ? 'android' : 'desktop',
   me: stage === 'ready' && !guest ? { id: 1, name: 'Саша', username: 'sasha' } : null,
-  settings: { theme: localStorage.getItem('theme') || 'night', autostart: true, close_to_tray: true, fg_ms: 1000, bg_ms: 30000, notify: true, sound: 'drop', volume: 100, server_on: false, server_url: '', server_token: '' },
+  settings: { theme: localStorage.getItem('theme') || 'night', autostart: true, close_to_tray: true, fg_ms: 1000, bg_ms: 30000, notify: true, sound: 'drop', volume: 100, server_on: false, server_url: '', server_token: '', host_on: false, host_port: 8787, host_token: '' },
   version: '1.1.0', phone: '+79990000000'
 });
 const api = {
@@ -64,6 +64,9 @@ const api = {
   server_check: ({ url }) => { if (!url.includes('8787')) throw 'Сервер недоступен — проверьте адрес и что он запущен'; return { ok: true, version: '1.2.0', telegram: 'ok', me: { name: 'Саша' }, targets: 3 }; },
   server_sync: () => ({ last_ok: Date.now() }),
   server_status: () => ({ last_ok: Date.now() - 30000 }),
+  host_info: () => ({ on: true, running: true, port: 8787, token: 'k7m4-p9x2-q3w8', error: null, addrs: [{ ip: '100.101.102.103', kind: 'tailscale' }, { ip: '192.168.1.40', kind: 'lan' }], code: 'http://100.101.102.103:8787#k7m4-p9x2-q3w8' }),
+  host_new_token: () => null,
+  send_to_saved: () => null,
   set_target_alert: ({ id, notify, sound, volume }) => { const p = people.find(x => x.id === id); if (p) Object.assign(p, { notify, sound, volume }); return null; }
 };
 export async function invoke(cmd, args = {}) {
