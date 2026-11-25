@@ -1,0 +1,43 @@
+[package]
+name = "online-eye"
+version = "1.1.0"
+description = "Online Eye - Telegram online status tracker"
+authors = ["Online Eye"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "online_eye_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
+grammers-client = { version = "0.12", default-features = false }
+grammers-session = { version = "0.12", default-features = false }
+grammers-mtsender = "0.12"
+grammers-tl-types = "0.12"
+base64 = "0.22"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+log = "0.4"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Media_Audio"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru" data-theme="night">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Online Eye</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="maskGrad" x1="0.2" y1="0" x2="0.8" y2="1">
+        <stop offset="0" stop-color="#ffffff"/>
+        <stop offset="1" stop-color="#cdd3df"/>
+      </linearGradient>
+      <symbol id="mask" viewBox="0 0 512 512">
+        <path d="M256 66C342 66 396 118 400 200C404 270 384 334 346 384C316 424 286 450 256 456C226 450 196 424 166 384C128 334 108 270 112 200C116 118 170 66 256 66Z" fill="url(#maskGrad)" stroke="rgba(0,0,0,.28)" stroke-width="6"/>
+        <path d="M256 84C320 84 362 118 372 170C340 140 300 128 256 128C212 128 172 140 140 170C150 118 192 84 256 84Z" fill="#fff" opacity=".45"/>
+        <path d="M142 198C164 158 214 146 240 176C214 168 176 172 142 198Z" fill="#141923"/>
+        <path d="M370 198C348 158 298 146 272 176C298 168 336 172 370 198Z" fill="#141923"/>
+        <path d="M160 220C178 200 216 198 236 216C216 228 182 232 160 220Z" fill="#0b0f17"/>
+        <path d="M352 220C334 200 296 198 276 216C296 228 330 232 352 220Z" fill="#0b0f17"/>
+        <ellipse class="eye" cx="200" cy="215" rx="10" ry="6"/>
+        <ellipse class="eye" cx="312" cy="215" rx="10" ry="6"/>
+        <ellipse cx="172" cy="294" rx="28" ry="16" fill="#ff7b9c" opacity=".22"/>
+        <ellipse cx="340" cy="294" rx="28" ry="16" fill="#ff7b9c" opacity=".22"/>
+        <path d="M258 226C254 250 248 268 246 284C250 294 264 294 268 286" fill="none" stroke="#b3bac8" stroke-width="5" stroke-linecap="round"/>
+        <path d="M206 352Q256 380 306 352" fill="none" stroke="#141923" stroke-width="6" stroke-linecap="round"/>
+        <path d="M256 318C236 304 198 302 178 318C166 328 152 322 148 304C144 330 164 346 192 340C218 334 240 326 256 330C272 326 294 334 320 340C348 346 368 330 364 304C360 322 346 328 334 318C314 302 276 304 256 318Z" fill="#141923"/>
+        <path d="M246 384C250 390 262 390 266 384L256 438Z" fill="#141923"/>
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+      <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></symbol>
+      <symbol id="i-erase" viewBox="0 0 24 24"><path d="M20 20H9L4 15a2 2 0 0 1 0-2.8L13.2 3a2 2 0 0 1 2.8 0l4 4a2 2 0 0 1 0 2.8L11 19M7 11l6 6"/></symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+      <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17 17 0 0 1 18 8M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M18 8a6 6 0 0 0-9.3-5M2 2l20 20"/></symbol>
+      <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+      <symbol id="i-full" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+      <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
+      <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    </defs>
+  </svg>
+
+  <header id="titlebar" data-tauri-drag-region>
+    <svg class="logo"><use href="#mask"/></svg>
+    <div class="title">Online <b>Eye</b></div>
+    <div class="spacer" data-tauri-drag-region></div>
+    <button class="tb-btn" id="tb-full" title="Полный экран (F11)"><svg class="ic"><use href="#i-full"/></svg></button>
+    <button class="tb-btn" id="tb-min" title="Свернуть"><svg class="ic"><use href="#i-min"/></svg></button>
+    <button class="tb-btn" id="tb-max" title="Развернуть"><svg class="ic"><use href="#i-max"/></svg></button>
+    <button class="tb-btn close" id="tb-close" title="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button>
+  </header>
+
+  <main id="app">
+    <section id="auth" class="screen"></section>
+    <section id="home" class="screen">
+      <aside id="sidebar">
+        <div class="sb-head">
+          <h2>Наблюдение<small id="count"></small></h2>
+          <button class="icon-btn" id="btn-archive" title="Журналы и графики"><svg class="ic"><use href="#i-archive"/></svg></button>
+          <button class="icon-btn" id="btn-settings" title="Настройки"><svg class="ic"><use href="#i-gear"/></svg></button>
+          <button class="icon-btn accent" id="btn-add" title="Добавить человека"><svg class="ic"><use href="#i-plus"/></svg></button>
+        </div>
+        <div class="net" id="net"><i></i><span>подключено</span></div>
+        <div class="guest-banner" id="guest-banner" hidden>
+          <div><b>Гостевой режим</b><small>Без входа Telegram не показывает статус «в сети»</small></div>
+          <button class="btn primary sm" id="guest-login">Войти</button>
+        </div>
+        <div id="list"></div>
+      </aside>
+      <div id="detail"></div>
+    </section>
+  </main>
+
+  <div id="toasts"></div>
+  <div id="tip" role="tooltip"></div>
+  <script src="app.js"></script>
+</body>
+</html>

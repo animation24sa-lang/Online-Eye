@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b2335"/>
+      <stop offset="1" stop-color="#06080d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.44" r="0.52">
+      <stop offset="0" stop-color="#3ddc84" stop-opacity="0.30"/>
+      <stop offset="0.6" stop-color="#3ddc84" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#3ddc84" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="face" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c7cedb"/>
+    </linearGradient>
+    <filter id="eyeglow" x="-2" y="-2" width="5" height="5">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="shadow" x="-0.3" y="-0.3" width="1.6" height="1.6">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#bg)"/>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#glow)"/>
+  <rect x="9.5" y="9.5" width="493" height="493" rx="110.5" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="3"/>
+  <g transform="translate(256 262) scale(0.84) translate(-256 -261)">
+    <g filter="url(#shadow)">
+      <path d="M256 66C342 66 396 118 400 200C404 270 384 334 346 384C316 424 286 450 256 456C226 450 196 424 166 384C128 334 108 270 112 200C116 118 170 66 256 66Z" fill="url(#face)"/>
+    </g>
+    <path d="M256 84C320 84 362 118 372 170C340 140 300 128 256 128C212 128 172 140 140 170C150 118 192 84 256 84Z" fill="#ffffff" opacity="0.5"/>
+    <path d="M142 198C164 158 214 146 240 176C214 168 176 172 142 198Z" fill="#141923"/>
+    <path d="M370 198C348 158 298 146 272 176C298 168 336 172 370 198Z" fill="#141923"/>
+    <path d="M160 220C178 200 216 198 236 216C216 228 182 232 160 220Z" fill="#0b0f17"/>
+    <path d="M352 220C334 200 296 198 276 216C296 228 330 232 352 220Z" fill="#0b0f17"/>
+    <g filter="url(#eyeglow)" fill="#3ddc84">
+      <ellipse cx="200" cy="215" rx="11" ry="6.5"/>
+      <ellipse cx="312" cy="215" rx="11" ry="6.5"/>
+    </g>
+    <ellipse cx="172" cy="294" rx="28" ry="16" fill="#ff7b9c" opacity="0.22"/>
+    <ellipse cx="340" cy="294" rx="28" ry="16" fill="#ff7b9c" opacity="0.22"/>
+    <path d="M258 226C254 250 248 268 246 284C250 294 264 294 268 286" fill="none" stroke="#aab2c1" stroke-width="5" stroke-linecap="round"/>
+    <path d="M206 352Q256 380 306 352" fill="none" stroke="#141923" stroke-width="6" stroke-linecap="round"/>
+    <path d="M256 318C236 304 198 302 178 318C166 328 152 322 148 304C144 330 164 346 192 340C218 334 240 326 256 330C272 326 294 334 320 340C348 346 368 330 364 304C360 322 346 328 334 318C314 302 276 304 256 318Z" fill="#141923"/>
+    <path d="M246 384C250 390 262 390 266 384L256 438Z" fill="#141923"/>
+  </g>
+</svg>

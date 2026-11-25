@@ -1,0 +1,18 @@
+# deps / build output
+node_modules/
+src-tauri/target/
+src-tauri/gen/schemas/
+dist/
+
+# signing keys and secrets — never commit
+keys/
+*.jks
+*.keystore
+keystore.properties
+.env
+
+# local tool settings
+.claude/
+.vscode/
+.idea/
+*.log

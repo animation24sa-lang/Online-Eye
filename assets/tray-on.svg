@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="96 54 320 416" width="1024" height="1024" preserveAspectRatio="xMidYMid meet">
+  <!-- Tray icon (someone is online): the eyes light up green -->
+  <defs>
+    <filter id="g" x="-1" y="-1" width="3" height="3">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <path d="M256 66C342 66 396 118 400 200C404 270 384 334 346 384C316 424 286 450 256 456C226 450 196 424 166 384C128 334 108 270 112 200C116 118 170 66 256 66Z" fill="#f2f4f8" stroke="#1a1f2b" stroke-width="16"/>
+  <path d="M138 202C160 150 218 140 246 180C214 170 174 176 138 202Z" fill="#141923"/>
+  <path d="M374 202C352 150 294 140 266 180C298 170 338 176 374 202Z" fill="#141923"/>
+  <path d="M150 222C172 192 222 190 244 218C220 236 176 240 150 222Z" fill="#0b2a18"/>
+  <path d="M362 222C340 192 290 190 268 218C292 236 336 240 362 222Z" fill="#0b2a18"/>
+  <g filter="url(#g)" fill="#3ddc84">
+    <ellipse cx="197" cy="216" rx="26" ry="12"/>
+    <ellipse cx="315" cy="216" rx="26" ry="12"/>
+  </g>
+  <path d="M256 314C232 296 190 296 170 314C160 322 146 318 140 298C134 334 162 354 194 346C222 338 242 330 256 334C270 330 290 338 318 346C350 354 378 334 372 298C366 318 352 322 342 314C322 296 280 296 256 314Z" fill="#141923"/>
+  <path d="M242 380C250 390 262 390 270 380L256 446Z" fill="#141923"/>
+</svg>
