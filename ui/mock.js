@@ -85,3 +85,6 @@ setInterval(() => {
   emit('log', { id: p.id, event: { k: on ? 'on' : 'off', t } });
   emit('status', { id: p.id, status: p.status, reg: t });
 }, 9000);
+
+// Demo of the "Telegram asks for a pause" countdown: ?flood in the URL.
+if (location.search.includes('flood')) setTimeout(function mockFlood() { emit('net', { connected: true, flood: 6, flood_until: Date.now() + 6000 }); }, 2500);

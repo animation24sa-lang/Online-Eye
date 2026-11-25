@@ -43,6 +43,8 @@ pub struct Core {
     pub gen: AtomicU64,
     pub wake: Notify,
     pub net: AtomicBool,
+    /// End of a pause Telegram asked for (ms), 0 if none.
+    pub flood_until: std::sync::atomic::AtomicI64,
     /// The app is on screen (fast polling) vs hidden (slow polling).
     pub fg: AtomicBool,
     pub hb: Mutex<Option<i64>>,
@@ -1066,6 +1068,7 @@ pub fn run() {
                 gen: AtomicU64::new(0),
                 wake: Notify::new(),
                 net: AtomicBool::new(true),
+                flood_until: std::sync::atomic::AtomicI64::new(0),
                 fg: AtomicBool::new(!minimized),
                 hb: Mutex::new(None),
                 contacts: Mutex::new(HashMap::new()),

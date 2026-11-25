@@ -189,7 +189,7 @@ async function boot() {
   }
   await listen('status', e => onStatus(e.payload));
   await listen('log', e => onLog(e.payload));
-  await listen('net', e => setNet(e.payload.connected, e.payload.flood));
+  await listen('net', e => setNet(e.payload.connected, e.payload.flood, e.payload.flood_until));
   await listen('auth', e => applyState(e.payload));
   await listen('avatar', e => setAvatar(e.payload.id, e.payload.data));
   await listen('targets', () => { if (S.stage === 'ready') showHome(); });
@@ -386,11 +386,25 @@ async function showHome() {
   else renderDetail('full');
 }
 
-function setNet(on, flood) {
+let floodUntil = 0, floodTotal = 0;
+function setNet(on, flood, until) {
   S.net = on;
+  floodUntil = until || (flood ? Date.now() + flood * 1000 : 0);
+  floodTotal = floodUntil ? Math.max(1000, floodUntil - Date.now()) : 0;
+  renderNet();
+}
+const fmtLeft = s => (s < 60 ? `${s} с` : `${Math.floor(s / 60)}:${pad(s % 60)}`);
+/** Connection line; while Telegram asks for a pause it counts down and then disappears. */
+function renderNet() {
   const n = $('#net');
-  n.classList.toggle('down', !on || !!flood);
-  $('span', n).textContent = flood ? `Telegram просит паузу ${flood} с` : on ? 'подключено' : 'переподключение…';
+  if (!n) return;
+  const left = Math.ceil((floodUntil - Date.now()) / 1000);
+  const flooding = floodUntil > 0 && left > 0;
+  if (!flooding) floodUntil = 0;
+  n.classList.toggle('down', !S.net && !flooding);
+  n.classList.toggle('flood', flooding);
+  $('span', n).textContent = flooding ? `Telegram просит паузу · ещё ${fmtLeft(left)}` : S.net ? 'подключено' : 'переподключение…';
+  n.style.setProperty('--flood-p', flooding ? String(Math.max(0, Math.min(1, (floodUntil - Date.now()) / floodTotal))) : '0');
 }
 
 const kind = t => t?.status?.kind || 'unknown';
@@ -1114,6 +1128,7 @@ let lastDay = dayKey(Date.now());
 function tick() {
   ticks_++;
   const now = Date.now();
+  if (floodUntil) renderNet();
   $$('#d-log [data-since]').forEach(e => (e.textContent = fmtDur(now - Number(e.dataset.since))));
   const tot = $('#d-stats [data-total]');
   if (tot) tot.textContent = fmtDur(Number(tot.dataset.total) + now - Number(tot.dataset.since), false);

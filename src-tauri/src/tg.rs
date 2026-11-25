@@ -305,11 +305,18 @@ pub fn candidate(core: &Core, u: &tl::types::User, now: i64) -> Option<TargetVie
 
 /* ---------------- status tracking ---------------- */
 
+/// Reports the connection state to the UI. `flood` = seconds Telegram asked us to wait.
+/// The UI counts down to `flood_until` and is told explicitly when the pause is over.
 pub fn set_net(app: &AppHandle, up: bool, flood: Option<u64>) {
     let core = core(app);
+    let until = flood.map(|s| now_ms() + s as i64 * 1000).unwrap_or(0);
+    let was_flooding = core.flood_until.swap(until, SeqCst) != 0;
     let changed = core.net.swap(up, SeqCst) != up;
-    if changed || flood.is_some() {
-        let _ = app.emit("net", json!({ "connected": up, "flood": flood }));
+    if changed || until != 0 || was_flooding {
+        let _ = app.emit(
+            "net",
+            json!({ "connected": up, "flood": flood, "flood_until": (until != 0).then_some(until) }),
+        );
     }
 }
 
