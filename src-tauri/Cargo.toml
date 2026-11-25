@@ -1,6 +1,6 @@
 [package]
 name = "online-eye"
-version = "1.3.2"
+version = "1.4.0"
 description = "Online Eye - Telegram online status tracker"
 authors = ["Online Eye"]
 license = "MIT"

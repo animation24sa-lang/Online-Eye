@@ -93,19 +93,151 @@ const S = {
   phone: '', hint: '',
   targets: new Map(), order: [], selected: null, archive: new Map(),
   view: 'person', tab: 'day', logs: new Map(), day: null, keys: null, net: true,
-  range: { preset: '7', from: null, to: null }, metric: 'entries', histDays: 20, full: false
+  range: { preset: '7', from: null, to: null }, metric: 'entries', histDays: 20, full: false,
+  msgr: localStorage.getItem('oe-msgr') || 'telegram'
 };
 
-document.documentElement.dataset.theme = localStorage.getItem('theme') || 'night';
+document.documentElement.dataset.theme =
+  localStorage.getItem('oe-theme-' + (localStorage.getItem('oe-msgr') || 'telegram')) ||
+  localStorage.getItem('theme') || 'night';
+
+/* ---------- messengers ---------- */
+// id, name, brand icon symbol, state, brand colour.
+// Only Telegram can actually read presence. Viber/TikTok give no status to
+// outside apps at all, so they are not listed. Discord is planned (own bot).
+const MSGRS = [
+  ['telegram', 'Telegram', 'm-telegram', 'active', '#29a9ea'],
+  ['discord', 'Discord', 'm-discord', 'soon', '#5865f2'],
+  ['whatsapp', 'WhatsApp', 'm-whatsapp', 'closed', '#25d366']
+];
+const msgrOf = id => MSGRS.find(m => m[0] === id) || MSGRS[0];
+function msgrTheme(id) {
+  return localStorage.getItem('oe-theme-' + id) || localStorage.getItem('theme') || 'night';
+}
 
 function setTheme(t) {
   if (!THEMES.some(x => x[0] === t)) t = 'night';
   document.documentElement.dataset.theme = t;
   localStorage.setItem('theme', t);
+  if (typeof S !== 'undefined' && S.msgr) localStorage.setItem('oe-theme-' + S.msgr, t);
   if (invoke && S.platform === 'android') {
     const bg = THEMES.find(x => x[0] === t)[2];
     invoke('set_bars', { color: bg, light: t === 'light' }).catch(() => {});
   }
+}
+
+/** Draws the messenger switcher: a button with the current messenger that opens a list. */
+function renderSwitch() {
+  const host = $('#msgr-switch');
+  if (!host) return;
+  if (S.guest) { host.innerHTML = ''; return; }
+  const [, name, icon, , color] = msgrOf(S.msgr);
+  host.innerHTML = `<button class="msgr-btn" id="msgr-btn" aria-haspopup="true">
+      <span class="m-ico" style="color:${color}">${ic(icon)}</span>
+      <span class="m-name">${esc(name)}</span>
+      <svg class="ic chev"><use href="#i-chev"/></svg></button>
+    <div class="msgr-menu" id="msgr-menu" hidden></div>`;
+  $('#msgr-btn', host).onclick = toggleSwitch;
+}
+function msgrMenuHtml() {
+  return MSGRS.map(([id, name, icon, state, color]) => {
+    const hint = { active: '', soon: 'скоро', closed: 'закрыт' }[state] || '';
+    return `<div class="msgr-row ${S.msgr === id ? 'sel' : ''}" data-id="${id}">
+      <span class="m-ico" style="color:${color}">${ic(icon)}</span>
+      <span class="m-name">${esc(name)}</span>
+      ${hint ? `<span class="m-hint">${hint}</span>` : ''}
+      ${S.msgr === id ? `<svg class="ic chk"><use href="#i-check"/></svg>` : ''}
+      <button class="icon-btn m-theme" data-theme-for="${id}" title="Тема для ${esc(name)}">${ic('i-palette')}</button>
+    </div>`;
+  }).join('');
+}
+function toggleSwitch() {
+  const menu = $('#msgr-menu');
+  if (!menu) return;
+  if (!menu.hidden) return closeSwitch();
+  menu.innerHTML = msgrMenuHtml();
+  menu.hidden = false;
+  $('#msgr-btn')?.classList.add('open');
+  menu.onclick = e => {
+    const pal = e.target.closest('[data-theme-for]');
+    if (pal) { e.stopPropagation(); openMsgrTheme(pal.dataset.themeFor); return; }
+    const row = e.target.closest('.msgr-row');
+    if (row) { closeSwitch(); switchMsgr(row.dataset.id); }
+  };
+  setTimeout(() => document.addEventListener('mousedown', outsideSwitch), 0);
+}
+function outsideSwitch(e) {
+  if (!e.target.closest('#msgr-switch')) closeSwitch();
+}
+function closeSwitch() {
+  const menu = $('#msgr-menu');
+  if (menu) menu.hidden = true;
+  $('#msgr-btn')?.classList.remove('open');
+  document.removeEventListener('mousedown', outsideSwitch);
+}
+
+function switchMsgr(id) {
+  if (!msgrOf(id) || id === S.msgr) { applyMsgrTheme(id); return; }
+  S.msgr = id;
+  localStorage.setItem('oe-msgr', id);
+  applyMsgrTheme(id);
+  renderSwitch();
+  document.body.classList.toggle('other-msgr', id !== 'telegram');
+  if (id === 'telegram') {
+    $('#net').style.display = S.guest ? 'none' : '';
+    $('#count').textContent = S.order.length ? ` ${S.order.length}` : '';
+    $('#guest-banner').hidden = !S.guest;
+    if (S.view === 'archive') openArchive();
+    else if (S.selected != null) select(S.selected, S.tab);
+    else { renderList(true); renderDetail('full'); }
+  } else {
+    renderOtherMsgr(id);
+  }
+}
+function applyMsgrTheme(id) {
+  const t = msgrTheme(id);
+  setTheme(t);
+  $$('.theme-opt').forEach(x => x.classList.toggle('sel', x.dataset.t === t));
+}
+
+/** Small theme picker for one messenger (from the switcher's palette button). */
+function openMsgrTheme(id) {
+  const name = msgrOf(id)[1];
+  const cur = msgrTheme(id);
+  const m = modal(`<div class="m-head"><h3>Тема · ${esc(name)}</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
+    <div class="m-body"><p class="note-small" style="margin:0 0 12px">Своя тема для этого мессенджера — применяется, когда он выбран.</p>
+    <div class="themes">${THEMES.map(([k, n, bg, ac]) => `<button class="theme-opt ${cur === k ? 'sel' : ''}" data-t="${k}">
+      <div class="sw" style="background:${bg};border:1px solid rgba(128,128,128,.25)"><i style="background:${ac};box-shadow:0 0 10px ${ac}"></i></div>${n}</button>`).join('')}</div></div>`);
+  $$('.theme-opt', m.el).forEach(b => (b.onclick = () => {
+    $$('.theme-opt', m.el).forEach(x => x.classList.toggle('sel', x === b));
+    localStorage.setItem('oe-theme-' + id, b.dataset.t);
+    if (id === S.msgr) setTheme(b.dataset.t);
+  }));
+}
+
+/** Screen shown when a non-Telegram messenger is selected. */
+function renderOtherMsgr(id) {
+  closeSwitch();
+  const [, name, icon, state, color] = msgrOf(id);
+  $('#count').textContent = '';
+  $('#net').style.display = 'none';
+  $('#guest-banner').hidden = true;
+  const note = state === 'closed'
+    ? 'Наблюдение закрыто.'
+    : 'Наблюдение появится в следующем обновлении.';
+  $('#list').innerHTML = `<button class="empty-list msgr-empty" id="msgr-empty"><svg style="color:${color}"><use href="#${icon}"/></svg><div>${esc(name)}<br>${note}<br><span class="link">подробнее</span></div></button>`;
+  $('#msgr-empty').onclick = () => { if (isNarrow()) slideIn(); };
+  const body = id === 'whatsapp'
+    ? `<p class="confirm-text">Подвязать контакты по номеру телефона нельзя: за это WhatsApp может заблокировать ваш номер. Поэтому такую функцию мы закрыли.</p>
+       <p class="note-small">Статус «в сети» в WhatsApp доступен только тому, кто вошёл в аккаунт под своим номером, — а это и есть риск бана. Безопасного способа следить «просто по номеру» со стороны нет.</p>`
+    : `<p class="confirm-text">Online Eye сможет вести журнал статусов в Discord через вашего бота: он видит людей с общих серверов (в сети / не активен / не беспокоить / не в сети), а дальше — как в Telegram: журнал, графики, уведомления.</p>
+       <p class="note-small">Discord не показывает статус тех, с кем у вас нет общего сервера, — это ограничение самого Discord, обойти его нельзя. Эту часть добавим следующим обновлением.</p>`;
+  $('#detail').innerHTML = `<div class="welcome"><button class="icon-btn back-btn msgr-back" id="msgr-back">${ic('i-back')}</button><div>
+    <svg class="big" style="color:${color}"><use href="#${icon}"/></svg>
+    <h2>${esc(name)}${state === 'closed' ? '<span class="badge">закрыто</span>' : '<span class="badge">скоро</span>'}</h2>
+    <div class="msgr-panel">${body}</div></div></div>`;
+  const back = $('#msgr-back');
+  if (back) back.onclick = slideOut;
 }
 
 function toast(text, kind = '') {
@@ -371,14 +503,19 @@ function guestLogin() { renderAuth(S.hasApi ? 'phone' : 'api'); }
 async function showHome() {
   S.stage = 'ready';
   showScreen('home');
+  if (S.guest) S.msgr = 'telegram';
+  renderSwitch();
+  document.body.classList.toggle('other-msgr', S.msgr !== 'telegram');
+  applyMsgrTheme(S.msgr);
   $('#guest-banner').hidden = !S.guest;
-  $('#net').style.display = S.guest ? 'none' : '';
+  $('#net').style.display = S.guest || S.msgr !== 'telegram' ? 'none' : '';
   $('#btn-archive').style.display = S.guest ? 'none' : '';
   let list = [];
   try { list = await invoke('list_targets'); } catch (e) { toast(errText(e), 'err'); }
   S.targets.clear(); S.order = []; S.logs.clear();
   for (const t of list) { S.targets.set(t.id, t); S.order.push(t.id); }
   if (S.selected && !S.targets.has(S.selected) && !S.archive.has(S.selected)) S.selected = null;
+  if (S.msgr !== 'telegram') { renderOtherMsgr(S.msgr); return; }
   renderList(true);
   if (S.view === 'archive' && !S.guest) openArchive();
   else if (!S.selected && S.order.length && !isNarrow()) select(S.order[0]);

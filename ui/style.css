@@ -780,3 +780,54 @@ body.mobile #tb-full, body.mobile #tb-max { display: none; }
 .modal { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); min-height: 0; overflow: hidden; }
 .m-body { min-height: 0; flex: 1 1 auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 #list, #detail { min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+/* ---------- messenger switcher ---------- */
+#msgr-switch { position: relative; padding: 10px 10px 2px; }
+.msgr-btn {
+  width: 100%; display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--border);
+  transition: border-color .2s, background .2s;
+}
+.msgr-btn:hover { border-color: var(--faint); }
+.msgr-btn.open { border-color: rgba(var(--accent-rgb), .5); }
+.msgr-btn .m-ico { display: grid; }
+.msgr-btn .m-ico svg { width: 22px; height: 22px; }
+.m-ico svg { fill: currentColor; stroke: none; }
+.msgr-btn .m-name { flex: 1; text-align: left; font-weight: 600; font-size: 15px; }
+.msgr-btn .chev { width: 16px; height: 16px; color: var(--muted); transition: transform .25s; }
+.msgr-btn.open .chev { transform: rotate(90deg); }
+.msgr-menu {
+  position: absolute; left: 10px; right: 10px; top: calc(100% - 2px); z-index: 20;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow); padding: 5px; overflow: hidden;
+  animation: menuDrop .22s cubic-bezier(.2, .8, .2, 1);
+}
+.msgr-menu[hidden] { display: none; }
+@keyframes menuDrop { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+.msgr-row {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 11px;
+  cursor: pointer; transition: background .15s;
+}
+.msgr-row:hover { background: var(--surface2); }
+.msgr-row.sel { background: rgba(var(--accent-rgb), .1); }
+.msgr-row .m-ico { display: grid; }
+.msgr-row .m-ico svg { width: 20px; height: 20px; }
+.msgr-row .m-name { flex: 1; font-weight: 600; }
+.msgr-row .m-hint { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+.msgr-row .chk { width: 16px; height: 16px; color: var(--accent); }
+.msgr-row .m-theme { width: 30px; height: 30px; opacity: .6; }
+.msgr-row .m-theme svg { width: 16px; height: 16px; }
+.msgr-row .m-theme:hover { opacity: 1; }
+.msgr-row .m-theme svg { fill: currentColor; stroke: none; }
+/* non-Telegram messenger selected: adding people / archive are Telegram-only for now */
+body.other-msgr #btn-add, body.other-msgr #btn-archive { display: none !important; }
+.msgr-panel { max-width: 440px; margin: 10px auto 0; text-align: left; }
+.msgr-panel .confirm-text { margin: 0 0 10px; }
+.welcome .big[style*="color"] { opacity: .9; }
+.msgr-empty { background: none; border: 0; cursor: pointer; width: 100%; }
+.msgr-empty:hover .link { text-decoration: underline; }
+.msgr-back { position: absolute; left: 12px; top: 12px; }
+.welcome { position: relative; }
+.msgr-empty .link { display: none; }
+@media (max-width: 720px) { .msgr-empty .link { display: inline; } }
