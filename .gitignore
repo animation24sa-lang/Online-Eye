@@ -16,3 +16,8 @@ keystore.properties
 .vscode/
 .idea/
 *.log
+
+# server build output and data (data/ holds the Telegram session!)
+server/target/
+server/data/
+data/

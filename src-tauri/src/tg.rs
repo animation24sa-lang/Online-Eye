@@ -192,6 +192,8 @@ pub fn target_from(u: &tl::types::User) -> Option<Target> {
         notify: true,
         guest: false,
         bio: None,
+        sound: None,
+        volume: None,
     })
 }
 
@@ -228,6 +230,8 @@ pub struct TargetView {
     pub guest: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bio: Option<String>,
+    pub sound: Option<String>,
+    pub volume: Option<u8>,
 }
 
 pub fn data_url(bytes: &[u8]) -> String {
@@ -269,6 +273,8 @@ pub fn target_view(core: &Core, t: &Target, with_avatar: bool) -> TargetView {
         notify: t.notify,
         guest: t.guest,
         bio: t.bio.clone(),
+        sound: t.sound.clone(),
+        volume: t.volume,
     }
 }
 
@@ -290,6 +296,8 @@ pub fn candidate(core: &Core, u: &tl::types::User, now: i64) -> Option<TargetVie
         notify: true,
         guest: false,
         bio: None,
+        sound: None,
+        volume: None,
     };
     core.contacts.lock().unwrap().insert(t.id, t);
     Some(view)

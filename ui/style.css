@@ -115,7 +115,7 @@
 
 /* ============ Base ============ */
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { height: 100%; }
+html, body { height: 100%; overscroll-behavior: none; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -167,7 +167,8 @@ body.mobile #titlebar { display: none; }
 
 /* ============ Layout ============ */
 #app { position: absolute; inset: 38px 0 0 0; }
-body.mobile #app { inset: 0; padding: max(env(safe-area-inset-top), 30px) 0 max(env(safe-area-inset-bottom), 14px); }
+/* On Android the native side pads the WebView out of the system bars and keyboard. */
+body.mobile #app { inset: 0; padding: 0; }
 .screen { position: absolute; inset: 0; display: none; }
 .screen.active { display: flex; animation: screenIn .45s cubic-bezier(.2, .8, .2, 1); }
 @keyframes screenIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -494,9 +495,9 @@ body.mobile .back-btn, .narrow .back-btn { display: grid; }
 .btn-row .btn { width: auto; }
 
 /* ============ Toasts ============ */
-#toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 90; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+#toasts { position: fixed; left: 50%; bottom: 22px; width: max-content; max-width: 100vw; transform: translateX(-50%); z-index: 90; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast {
-  padding: 10px 16px; border-radius: 12px; max-width: 420px;
+  padding: 10px 16px; border-radius: 12px; max-width: min(420px, calc(100vw - 32px)); overflow-wrap: anywhere;
   background: var(--surface2); border: 1px solid var(--border); box-shadow: var(--shadow);
   animation: toastIn .35s cubic-bezier(.2, .9, .3, 1.2);
   font-size: 13px;
@@ -653,6 +654,16 @@ body.mobile #tb-full, body.mobile #tb-max { display: none; }
   .day-bar { flex-direction: column-reverse; align-items: stretch; }
 }
 
+
+/* ---- phone: nothing may stick out sideways ---- */
+#detail, #list, .m-body { overflow-x: hidden; }
+.d-wrap, .card, .chart, .stat { min-width: 0; }
+.st-hidden { max-width: 100%; }
+.custom-range { flex-wrap: wrap; }
+.custom-range input { flex: 1 1 120px; min-width: 0; }
+.seg { max-width: 100%; }
+.ev .when, .ev .what { min-width: 0; overflow-wrap: anywhere; }
+
 /* ============ Responsive / mobile ============ */
 @media (max-width: 720px) {
   #sidebar { width: 100%; border-right: 0; }
@@ -683,3 +694,56 @@ body.mobile #tb-full, body.mobile #tb-max { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+@media (max-width: 720px) {
+  #auth { padding: 14px; }
+  .auth-card { padding: 24px 18px 20px; }
+  .input { font-size: 16px; }
+  .status-pill { white-space: normal; }
+  .range-bar { gap: 8px; }
+  .range-bar .seg { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .range-bar .seg::-webkit-scrollbar { display: none; }
+  .range-bar .seg button { flex: none; }
+  .backdrop { padding: 10px; }
+  .m-body { padding: 6px 16px 18px; }
+  .m-head { padding: 14px 8px 6px 16px; }
+  .row-btns .btn { min-width: 0; flex: 1 1 140px; }
+  .seg-row .seg { width: 100%; }
+  .seg-row .seg button { flex: 1; padding: 6px 4px; }
+  .tabs { display: flex; }
+  .tabs button { flex: 1; }
+  .themes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .theme-opt { padding: 8px; }
+  .a-head { flex-wrap: wrap; }
+  .trim-info { font-size: 12px; }
+}
+
+/* phone: header as a grid — name next to the avatar, status on its own full-width row */
+@media (max-width: 720px) {
+  .d-head {
+    display: grid; gap: 2px 12px; align-items: center;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+  .d-head .d-title { display: contents; }
+  .d-head .back-btn { grid-column: 1; grid-row: 1 / 3; }
+  .d-head .ava { grid-column: 2; grid-row: 1 / 3; }
+  .d-head h2 { grid-column: 3; grid-row: 1; align-self: end; min-width: 0; }
+  .d-head .uname { grid-column: 3; grid-row: 2; align-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .d-head .d-actions { grid-column: 4; grid-row: 1 / 3; }
+  .d-head #d-status { grid-column: 1 / -1; grid-row: 3; margin-top: 6px; }
+  .d-head #d-status .status-pill, .d-head #d-status .st-hidden { margin-top: 0; }
+  .d-head #d-status .st-hidden { display: flex; width: 100%; }
+}
+
+/* volume sliders */
+.vol-row { display: flex; align-items: center; gap: 12px; padding: 6px 0 10px; }
+.vol-row > div { flex: 1; min-width: 0; }
+.vol-row small { display: block; color: var(--muted); font-size: 12px; }
+.vol-row b { min-width: 46px; text-align: right; font-size: 13px; }
+.vol-row .ic-wrap { color: var(--muted); display: grid; }
+#a-volrow .range { flex: 1; }
+.range { -webkit-appearance: none; appearance: none; width: 46%; height: 6px; border-radius: 6px; background: var(--surface2); border: 1px solid var(--border); outline: none; cursor: pointer; }
+.range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 3px solid var(--surface); box-shadow: 0 1px 4px rgba(0, 0, 0, .35); transition: transform .15s; }
+.range:active::-webkit-slider-thumb { transform: scale(1.15); }
+.range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 3px solid var(--surface); }
+#a-volmode { margin-bottom: 8px; }

@@ -33,8 +33,11 @@ Write-Host "== Gradle" -ForegroundColor Cyan
 $gradleDir = Join-Path $root 'src-tauri\gen\android'
 $gradleArgs = @('assembleUniversalRelease', '-x', 'rustBuildUniversalRelease',
   '-PabiList=arm64-v8a,armeabi-v7a', '-ParchList=arm64,arm', '-PtargetList=aarch64,armv7', '--console=plain')
+# Not -Wait: that would also wait for the Gradle daemon, which keeps running.
 $p = Start-Process -FilePath (Join-Path $gradleDir 'gradlew.bat') -ArgumentList $gradleArgs `
-  -WorkingDirectory $gradleDir -NoNewWindow -Wait -PassThru
+  -WorkingDirectory $gradleDir -NoNewWindow -PassThru
+$null = $p.Handle  # keeps the handle so ExitCode is available after exit
+$p.WaitForExit()
 $code = $p.ExitCode
 if ($code -ne 0) { throw "Gradle build failed ($code)" }
 

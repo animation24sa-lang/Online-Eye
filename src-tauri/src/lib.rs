@@ -5,6 +5,7 @@ mod notify;
 mod session;
 mod sound;
 mod store;
+mod sync;
 mod tg;
 mod tracker;
 
@@ -44,6 +45,14 @@ pub struct Core {
     pub fg: AtomicBool,
     pub hb: Mutex<Option<i64>>,
     pub contacts: Mutex<HashMap<i64, Target>>,
+    pub sync: Mutex<SyncStatus>,
+    pub sync_wake: Notify,
+}
+
+#[derive(Default, Clone, Serialize)]
+pub struct SyncStatus {
+    pub last_ok: Option<i64>,
+    pub error: Option<String>,
 }
 
 #[derive(Default)]
@@ -532,6 +541,8 @@ async fn add_target(app: AppHandle, query: String) -> Result<TargetView, String>
             notify: true,
             guest: true,
             bio: found.bio,
+            sound: None,
+            volume: None,
         };
         return add_resolved(&app, t, None);
     }
@@ -549,26 +560,41 @@ fn remove_target(app: AppHandle, id: i64) -> Result<(), String> {
         acc.save_targets(&targets)?;
     }
     core.live.lock().unwrap().remove(&id);
+    sync::remove_remote(&app, id);
     refresh_tray(&app);
     Ok(())
 }
 
+/// Per-person alert: on/off, own sound (None = common) and own volume (None = common).
 #[tauri::command]
-fn set_target_notify(app: AppHandle, id: i64, on: bool) -> Result<(), String> {
+fn set_target_alert(app: AppHandle, id: i64, notify: bool, sound: Option<String>, volume: Option<u8>) -> Result<(), String> {
+    if let Some(s) = &sound {
+        let ok = s == "none" || s == "custom" || s == "own" || sound::BUILTIN.contains(&s.as_str());
+        if !ok {
+            return Err("Неизвестный звук".into());
+        }
+    }
     let core = core(&app);
     let acc = core.acc.lock().unwrap().clone().ok_or("Нет аккаунта")?;
     let mut targets = core.targets.lock().unwrap();
     if let Some(t) = targets.iter_mut().find(|t| t.id == id) {
-        t.notify = on;
+        t.notify = notify;
+        t.sound = sound;
+        t.volume = volume.map(|v| v.min(150));
     }
     acc.save_targets(&targets)
+}
+
+fn merged_log(acc: &AccountDir, id: i64) -> Vec<Event> {
+    let at = sync::load_state(acc).get(&id).map(|s| s.at).unwrap_or(0);
+    acc.merged_log(id, at)
 }
 
 #[tauri::command]
 fn get_log(app: AppHandle, id: i64) -> Vec<Event> {
     let core = core(&app);
     let acc = core.acc.lock().unwrap().clone();
-    acc.map(|a| a.read_log(id)).unwrap_or_default()
+    acc.map(|a| merged_log(&a, id)).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -576,6 +602,9 @@ fn clear_log(app: AppHandle, id: i64) -> Result<(), String> {
     let core = core(&app);
     let acc = core.acc.lock().unwrap().clone().ok_or("Нет аккаунта")?;
     acc.clear_log(id);
+    let mut rs = sync::load_state(&acc);
+    rs.insert(id, sync::RemoteState { at: now_ms(), floor: now_ms() });
+    sync::save_state(&acc, &rs);
     if let Some(st) = core.live.lock().unwrap().get_mut(&id) {
         st.last = None;
         st.reg = None;
@@ -626,7 +655,7 @@ fn list_logs(app: AppHandle) -> Vec<LogInfo> {
     let mut out: Vec<LogInfo> = ids
         .into_iter()
         .map(|id| {
-            let ev = acc.read_log(id);
+            let ev = merged_log(&acc, id);
             let (mut sessions, mut total, mut open) = (0usize, 0i64, None::<i64>);
             for e in &ev {
                 match e.k.as_str() {
@@ -691,8 +720,12 @@ fn set_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<
             "close_to_tray" => s.close_to_tray = value.as_bool().unwrap_or(true),
             "notify" => s.notify = value.as_bool().unwrap_or(true),
             "sound" => s.sound = value.as_str().unwrap_or("drop").to_string(),
+            "volume" => s.volume = value.as_u64().unwrap_or(100).min(150) as u8,
             "fg_ms" => s.fg_ms = value.as_u64().unwrap_or(1000).clamp(500, 60_000),
             "bg_ms" => s.bg_ms = value.as_u64().unwrap_or(30_000).clamp(5_000, 600_000),
+            "server_on" => s.server_on = value.as_bool().unwrap_or(false),
+            "server_url" => s.server_url = value.as_str().map(sync::normalize_url).unwrap_or_default(),
+            "server_token" => s.server_token = value.as_str().unwrap_or("").trim().to_string(),
             "autostart" => {
                 let on = value.as_bool().unwrap_or(true);
                 s.autostart = on;
@@ -703,7 +736,28 @@ fn set_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<
         }
     }
     core.wake.notify_one();
+    if key.starts_with("server_") {
+        core.sync_wake.notify_one();
+    }
     core.save_cfg()
+}
+
+#[tauri::command]
+async fn server_check(url: String, token: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || sync::check(&url, &token))
+        .await
+        .map_err(|_| "Внутренняя ошибка".to_string())?
+}
+
+#[tauri::command]
+async fn server_sync(app: AppHandle) -> Result<SyncStatus, String> {
+    sync::sync_once(&app).await?;
+    Ok(core(&app).sync.lock().unwrap().clone())
+}
+
+#[tauri::command]
+fn server_status(app: AppHandle) -> SyncStatus {
+    core(&app).sync.lock().unwrap().clone()
 }
 
 #[cfg(desktop)]
@@ -718,25 +772,49 @@ fn apply_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_sound(app: AppHandle, name: String) -> Result<String, String> {
-    sound::data_url(&core(&app).dir, &name)
+fn get_sound(app: AppHandle, name: String, target: Option<i64>) -> Result<String, String> {
+    sound::data_url(&core(&app).dir, &name, target)
+}
+
+/// Saves a trimmed clip: the common custom sound, or a person's own sound.
+#[tauri::command]
+fn save_sound(app: AppHandle, data: String, target: Option<i64>) -> Result<(), String> {
+    let core = core(&app);
+    sound::save_custom(&core.dir, &data, target)?;
+    if let Some(id) = target {
+        let acc = core.acc.lock().unwrap().clone().ok_or("Нет аккаунта")?;
+        let mut targets = core.targets.lock().unwrap();
+        if let Some(t) = targets.iter_mut().find(|t| t.id == id) {
+            t.sound = Some("own".into());
+            t.notify = true;
+        }
+        acc.save_targets(&targets)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn save_sound(app: AppHandle, data: String) -> Result<(), String> {
-    sound::save_custom(&core(&app).dir, &data)
-}
-
-#[tauri::command]
-fn test_notification(app: AppHandle) {
-    notify::test(&app);
+fn test_notification(app: AppHandle, target: Option<i64>) {
+    notify::test(&app, target);
 }
 
 fn set_fg(app: &AppHandle, on: bool) {
     let core = core(app);
     if core.fg.swap(on, SeqCst) != on && on {
         core.wake.notify_one();
+        core.sync_wake.notify_one();
     }
+}
+
+/// Colours the Android system bars to match the theme (no-op on desktop).
+#[tauri::command]
+fn set_bars(app: AppHandle, color: String, light: bool) {
+    let ok = color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+    #[cfg(target_os = "android")]
+    if ok {
+        android::bars(&app, &color, light);
+    }
+    let _ = (app, ok, light, color);
 }
 
 #[tauri::command]
@@ -943,6 +1021,8 @@ pub fn run() {
                 fg: AtomicBool::new(!minimized),
                 hb: Mutex::new(None),
                 contacts: Mutex::new(HashMap::new()),
+                sync: Mutex::new(SyncStatus::default()),
+                sync_wake: Notify::new(),
             });
             app.manage(core.clone());
 
@@ -978,6 +1058,7 @@ pub fn run() {
             } else if guest {
                 tg::activate_account(&core, "guest");
             }
+            sync::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1018,7 +1099,7 @@ pub fn run() {
             add_contact,
             add_target,
             remove_target,
-            set_target_notify,
+            set_target_alert,
             get_log,
             clear_log,
             list_logs,
@@ -1027,6 +1108,10 @@ pub fn run() {
             save_sound,
             test_notification,
             set_foreground,
+            set_bars,
+            server_check,
+            server_sync,
+            server_status,
             win_minimize,
             win_maximize,
             win_fullscreen,

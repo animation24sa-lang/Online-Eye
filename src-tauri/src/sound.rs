@@ -13,6 +13,20 @@ fn dir(base: &Path) -> PathBuf {
     base.join("sounds")
 }
 
+/// A person's own notification sound.
+pub fn person_path(base: &Path, id: i64) -> PathBuf {
+    dir(base).join(format!("person-{id}.wav"))
+}
+
+/// Like [`path`], but also understands "own" (the sound uploaded for one person).
+pub fn resolve(base: &Path, name: &str, target: Option<i64>) -> Option<PathBuf> {
+    if name == "own" {
+        let p = person_path(base, target?);
+        return p.exists().then_some(p);
+    }
+    path(base, name)
+}
+
 /// Path of a playable WAV for the given sound name, generating built-ins on demand.
 pub fn path(base: &Path, name: &str) -> Option<PathBuf> {
     let d = dir(base);
@@ -35,14 +49,15 @@ pub fn has_custom(base: &Path) -> bool {
     dir(base).join("custom.wav").exists()
 }
 
-pub fn data_url(base: &Path, name: &str) -> Result<String, String> {
-    let p = path(base, name).ok_or("Звук не найден")?;
+pub fn data_url(base: &Path, name: &str, target: Option<i64>) -> Result<String, String> {
+    let p = resolve(base, name, target).ok_or("Звук не найден")?;
     let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
     Ok(format!("data:audio/wav;base64,{}", B64.encode(bytes)))
 }
 
-/// Stores a WAV clip prepared (trimmed and encoded) by the UI.
-pub fn save_custom(base: &Path, b64: &str) -> Result<(), String> {
+/// Stores a WAV clip prepared (trimmed and encoded) by the UI: the common custom
+/// sound, or a person's own sound when `target` is set.
+pub fn save_custom(base: &Path, b64: &str, target: Option<i64>) -> Result<(), String> {
     let b64 = b64.split_once(',').map(|(_, d)| d).unwrap_or(b64);
     let bytes = B64.decode(b64.trim()).map_err(|_| "Повреждённые данные звука")?;
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
@@ -53,23 +68,69 @@ pub fn save_custom(base: &Path, b64: &str) -> Result<(), String> {
     }
     let d = dir(base);
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    crate::store::write_atomic(&d.join("custom.wav"), &bytes).map_err(|e| e.to_string())
+    let file = match target {
+        Some(id) => person_path(base, id),
+        None => d.join("custom.wav"),
+    };
+    crate::store::write_atomic(&file, &bytes).map_err(|e| e.to_string())
 }
 
-/// Plays a WAV file without blocking (desktop).
+/// Reads a sound file and applies the volume (0-150 %). Louder than 100 % is
+/// soft-limited so it does not crackle. Non-16-bit files are returned unchanged.
+pub fn prepared(p: &Path, volume: u8) -> Option<Vec<u8>> {
+    let mut bytes = std::fs::read(p).ok()?;
+    if volume == 100 {
+        return Some(bytes);
+    }
+    let gain = volume as f32 / 100.0;
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Some(bytes);
+    }
+    let (mut pcm16, mut pos) = (false, 12usize);
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let size = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
+        let body = pos + 8;
+        if id == b"fmt " && body + 16 <= bytes.len() {
+            let format = u16::from_le_bytes([bytes[body], bytes[body + 1]]);
+            let bits = u16::from_le_bytes([bytes[body + 14], bytes[body + 15]]);
+            pcm16 = format == 1 && bits == 16;
+        } else if id == b"data" && pcm16 {
+            let end = (body + size).min(bytes.len());
+            for i in (body..end.saturating_sub(1)).step_by(2) {
+                let x = i16::from_le_bytes([bytes[i], bytes[i + 1]]) as f32 / 32768.0 * gain;
+                let y = if gain > 1.0 { x.tanh() } else { x };
+                let v = (y.clamp(-1.0, 1.0) * 32767.0) as i16;
+                bytes[i..i + 2].copy_from_slice(&v.to_le_bytes());
+            }
+            break;
+        }
+        pos = body + size + (size & 1);
+    }
+    Some(bytes)
+}
+
 #[cfg(windows)]
-pub fn play_native(p: &Path) {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
-    let w: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+static PLAYING: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
+/// Plays WAV bytes without blocking (Windows). The buffer is kept alive while it plays.
+#[cfg(windows)]
+pub fn play_bytes(bytes: Vec<u8>) {
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    let mut buf = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
-        PlaySoundW(w.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        // Stop the previous sound before its buffer is replaced.
+        PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0);
+    }
+    *buf = bytes;
+    unsafe {
+        PlaySoundW(buf.as_ptr() as *const u16, std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 }
 
 #[cfg(not(windows))]
 #[allow(dead_code)]
-pub fn play_native(_p: &Path) {}
+pub fn play_bytes(_bytes: Vec<u8>) {}
 
 fn wav(samples: &[f32]) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
@@ -159,4 +220,23 @@ fn synth(name: &str) -> Vec<f32> {
         *v *= k * tail;
     }
     b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_scales_pcm16() {
+        let w = wav(&[0.5, -0.5]);
+        let p = std::env::temp_dir().join("oe-vol-test.wav");
+        std::fs::write(&p, &w).unwrap();
+        let half = prepared(&p, 50).unwrap();
+        let s0 = i16::from_le_bytes([half[44], half[45]]);
+        assert!((s0 as i32 - 8191).abs() <= 2, "{s0}");
+        let loud = prepared(&p, 150).unwrap();
+        let s1 = i16::from_le_bytes([loud[44], loud[45]]);
+        assert!(s1 > 16383 && s1 < 32767, "{s1}");
+        let _ = std::fs::remove_file(p);
+    }
 }

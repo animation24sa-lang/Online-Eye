@@ -102,6 +102,10 @@ function setTheme(t) {
   if (!THEMES.some(x => x[0] === t)) t = 'night';
   document.documentElement.dataset.theme = t;
   localStorage.setItem('theme', t);
+  if (invoke && S.platform === 'android') {
+    const bg = THEMES.find(x => x[0] === t)[2];
+    invoke('set_bars', { color: bg, light: t === 'light' }).catch(() => {});
+  }
 }
 
 function toast(text, kind = '') {
@@ -189,6 +193,12 @@ async function boot() {
   await listen('auth', e => applyState(e.payload));
   await listen('avatar', e => setAvatar(e.payload.id, e.payload.data));
   await listen('targets', () => { if (S.stage === 'ready') showHome(); });
+  await listen('synced', async e => {
+    const ids = e.payload.ids || [];
+    if (S.view === 'person' && ids.includes(S.selected)) {
+      try { S.logs.set(S.selected, await invoke('get_log', { id: S.selected })); S.keys = null; renderDetail('full'); } catch { /* ignore */ }
+    } else ids.forEach(id => S.logs.delete(id));
+  });
 
   $('#tb-min').onclick = () => invoke('win_minimize');
   $('#tb-max').onclick = () => invoke('win_maximize');
@@ -590,7 +600,7 @@ function renderDetail(mode) {
           <div class="uname">${p.username ? '@' + esc(p.username) : p.guest ? '' : 'ID ' + p.id}</div>
           <div id="d-status"></div></div>
         <div class="d-actions">
-          ${!p.archived && !p.guest ? `<button class="icon-btn" id="d-bell" title="${p.notify ? 'Уведомления включены' : 'Уведомления выключены'}">${ic(p.notify ? 'i-bell' : 'i-bell-off')}</button>` : ''}
+          ${!p.archived && !p.guest ? `<button class="icon-btn" id="d-bell"></button>` : ''}
           ${p.archived && p.username ? `<button class="icon-btn accent" id="d-readd" title="Снова наблюдать">${ic('i-plus')}</button>` : ''}
           ${!p.guest ? `<button class="icon-btn" id="d-clear" title="Очистить журнал">${ic('i-erase')}</button>` : ''}
           ${!p.archived ? `<button class="icon-btn" id="d-remove" title="Перестать наблюдать">${ic('i-trash')}</button>` : ''}
@@ -627,16 +637,7 @@ function bindHead(p) {
     if (S.tab === 'history') renderHistory('full'); else renderDay('full');
   };
   const bell = $('#d-bell');
-  if (bell) bell.onclick = async () => {
-    const on = !p.notify;
-    try {
-      await invoke('set_target_notify', { id: p.id, on });
-      p.notify = on;
-      bell.innerHTML = ic(on ? 'i-bell' : 'i-bell-off');
-      bell.title = on ? 'Уведомления включены' : 'Уведомления выключены';
-      toast(on ? `Уведомлять, когда ${p.name} в сети` : 'Уведомления для этого человека выключены', 'ok');
-    } catch (e) { toast(errText(e), 'err'); }
-  };
+  if (bell) { refreshBell(p); bell.onclick = () => openAlerts(p); }
   const rm = $('#d-remove');
   if (rm) rm.onclick = async () => {
     const txt = p.guest ? `${p.name} будет убран(а) из списка.` : `${p.name} будет убран(а) из списка. Журнал останется в разделе «Журналы», пока вы его не очистите.`;
@@ -877,7 +878,7 @@ function ticks(max, kind) {
 const roundTop = (x, y, w, h, r) => `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
 
 function barChart(el, items, o) {
-  const W = Math.max(240, Math.floor(el.clientWidth)), H = o.height || 190;
+  const W = Math.max(200, Math.floor(el.clientWidth)), H = o.height || 190;
   const padL = 40, padR = 4, padT = 8, padB = 22;
   const n = items.length;
   const max = Math.max(0, ...items.map(i => i.v));
@@ -911,7 +912,7 @@ function barChart(el, items, o) {
 }
 
 function heatmap(el, m, o) {
-  const W = Math.max(240, Math.floor(el.clientWidth));
+  const W = Math.max(200, Math.floor(el.clientWidth));
   const padL = 26, padT = 2, padB = 18;
   const cw = (W - padL) / 24, ch = Math.min(24, Math.max(13, cw * 0.95));
   const H = padT + ch * 7 + padB;
@@ -1213,17 +1214,124 @@ function openAdd() {
 
 /* ---------- sounds ---------- */
 const soundCache = new Map();
-let audioEl = null;
-async function playSound(name) {
-  if (name === 'none') return;
+let previewCtx = null, previewSrc = null;
+const soundKey = (name, target) => (name === 'own' ? `own:${target}` : name);
+async function soundUrl(name, target) {
+  const key = soundKey(name, target);
+  if (!soundCache.has(key)) soundCache.set(key, await invoke('get_sound', { name, target: target ?? null }));
+  return soundCache.get(key);
+}
+async function playSound(name, volume = 100, target = null) {
+  if (!name || name === 'none' || volume <= 0) return;
   try {
-    if (!soundCache.has(name)) soundCache.set(name, await invoke('get_sound', { name }));
-    const url = soundCache.get(name);
+    const url = await soundUrl(name, target);
     if (!url) return;
-    if (audioEl) audioEl.pause();
-    audioEl = new Audio(url);
-    await audioEl.play();
+    const bin = atob(url.split(',')[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    previewCtx = previewCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (previewCtx.state === 'suspended') await previewCtx.resume();
+    const buf = await previewCtx.decodeAudioData(bytes.buffer);
+    if (previewSrc) { try { previewSrc.stop(); } catch { /* already stopped */ } }
+    const src = previewCtx.createBufferSource();
+    src.buffer = buf;
+    const g = volume / 100;
+    if (g > 1) {
+      const shaper = previewCtx.createWaveShaper();
+      const curve = new Float32Array(2048);
+      for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh(g * (i / (curve.length - 1) * 2 - 1));
+      shaper.curve = curve;
+      src.connect(shaper).connect(previewCtx.destination);
+    } else {
+      const gain = previewCtx.createGain();
+      gain.gain.value = g;
+      src.connect(gain).connect(previewCtx.destination);
+    }
+    src.start();
+    previewSrc = src;
   } catch (e) { toast('Не удалось проиграть звук', 'err'); }
+}
+
+const soundName = k => SOUNDS.find(x => x[0] === k)?.[1] || (k === 'own' ? 'Особый звук' : k);
+function refreshBell(p) {
+  const b = $('#d-bell');
+  if (!b) return;
+  const custom = p.notify !== false && (p.sound != null || p.volume != null);
+  b.innerHTML = ic(p.notify === false ? 'i-bell-off' : 'i-bell');
+  b.classList.toggle('accent', custom);
+  b.title = p.notify === false ? 'Уведомления выключены' : custom ? 'Свой звук/громкость — настроить' : 'Уведомления — настроить';
+}
+
+/** Per-person alert settings: on/off, own sound, own volume. */
+async function openAlerts(p) {
+  const gv = S.settings.volume ?? 100;
+  const common = soundName(S.settings.sound || 'drop');
+  const st = { notify: p.notify !== false, sound: p.sound ?? null, volume: p.volume ?? null };
+  const first = esc(String(p.name).split(/\s+/)[0]);
+  const m = modal(`<div class="m-head"><h3>Уведомления · ${esc(p.name)}</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
+    <div class="m-body">
+      <div class="toggle-row"><div>Сообщать, когда ${first} в сети<small>Настройки ниже действуют только для этого человека</small></div><button class="switch ${st.notify ? 'on' : ''}" id="a-on"></button></div>
+      <div id="a-rest">
+        <div class="sec">Звук</div>
+        <div class="sound-list" id="a-sounds"></div>
+        <div class="row-btns"><button class="btn ghost" id="a-upload">${ic('i-upload')} Загрузить особый звук (до 10 с)</button></div>
+        <input type="file" id="a-file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac" hidden>
+        <div class="sec">Громкость</div>
+        <div class="seg" id="a-volmode"><button data-m="common">Как у всех · ${gv}%</button><button data-m="own">Своя</button></div>
+        <div class="vol-row" id="a-volrow"><span class="ic-wrap">${ic('i-bell')}</span><input type="range" class="range" id="a-vol" min="0" max="150" step="5"><b class="mono" id="a-vol-v"></b></div>
+        <div class="row-btns"><button class="btn ghost" id="a-test">${ic('i-bell')} Проверить уведомление</button></div>
+      </div>
+    </div>`);
+  let hasOwn = st.sound === 'own';
+  if (!hasOwn) { try { hasOwn = !!(await soundUrl('own', p.id)); } catch { hasOwn = false; } }
+  const effVol = () => (st.volume ?? gv);
+  const persist = async () => {
+    try {
+      await invoke('set_target_alert', { id: p.id, notify: st.notify, sound: st.sound, volume: st.volume });
+      p.notify = st.notify; p.sound = st.sound; p.volume = st.volume;
+      refreshBell(p);
+    } catch (e) { toast(errText(e), 'err'); }
+  };
+  const draw = () => {
+    $('#a-rest', m.el).style.cssText = st.notify ? '' : 'opacity:.45;pointer-events:none';
+    const rows = [[null, `Как у всех · ${common}`], ...SOUNDS.filter(([k]) => k !== 'custom' || S.customSound)];
+    if (hasOwn) rows.push(['own', `Особый звук · ${first}`]);
+    $('#a-sounds', m.el).innerHTML = rows.map(([k, n]) => `<div class="sound-row ${st.sound === k ? 'sel' : ''}" data-s="${k ?? ''}">
+      <span class="radio"></span><span class="nm">${n}</span>
+      ${k === 'none' ? '' : `<button class="icon-btn" data-play="${k ?? ''}" title="Прослушать">${ic('i-play')}</button>`}</div>`).join('');
+    const own = st.volume != null;
+    $$('#a-volmode button', m.el).forEach(b => b.classList.toggle('sel', (b.dataset.m === 'own') === own));
+    $('#a-volrow', m.el).style.display = own ? '' : 'none';
+    $('#a-vol', m.el).value = effVol();
+    $('#a-vol-v', m.el).textContent = effVol() + '%';
+  };
+  draw();
+  const playCur = k => playSound(k ?? (S.settings.sound || 'drop'), effVol(), p.id);
+  $('#a-on', m.el).onclick = () => { st.notify = !st.notify; $('#a-on', m.el).classList.toggle('on', st.notify); draw(); persist(); };
+  $('#a-sounds', m.el).onclick = e => {
+    const pl = e.target.closest('[data-play]');
+    if (pl) { playCur(pl.dataset.play || null); return; }
+    const row = e.target.closest('.sound-row');
+    if (!row) return;
+    st.sound = row.dataset.s || null;
+    draw(); persist(); playCur(st.sound);
+  };
+  $('#a-volmode', m.el).onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    st.volume = b.dataset.m === 'own' ? (st.volume ?? gv) : null;
+    draw(); persist();
+  };
+  const vol = $('#a-vol', m.el);
+  vol.oninput = () => { $('#a-vol-v', m.el).textContent = vol.value + '%'; };
+  vol.onchange = () => { st.volume = Number(vol.value); persist(); playCur(st.sound); };
+  const file = $('#a-file', m.el);
+  $('#a-upload', m.el).onclick = () => file.click();
+  file.onchange = () => {
+    const f = file.files[0]; file.value = '';
+    if (f) openTrimmer(f, () => { hasOwn = true; st.sound = 'own'; st.notify = true; $('#a-on', m.el).classList.add('on'); draw(); refreshBell(p); }, p);
+  };
+  $('#a-test', m.el).onclick = () => invoke('test_notification', { target: p.id }).catch(e => toast(errText(e), 'err'));
 }
 
 function encodeWav(samples, rate) {
@@ -1243,7 +1351,7 @@ function toBase64(bytes) {
   return btoa(s);
 }
 
-async function openTrimmer(file, onDone) {
+async function openTrimmer(file, onDone, target = null) {
   let buf;
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1254,7 +1362,7 @@ async function openTrimmer(file, onDone) {
   if (dur < 0.2) { toast('Звук слишком короткий', 'err'); return; }
   const MAX = 10, MIN = 0.3;
   let start = 0, len = Math.min(MAX, dur);
-  const m = modal(`<div class="m-head"><h3>Свой звук уведомления</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
+  const m = modal(`<div class="m-head"><h3>${target ? 'Особый звук · ' + esc(target.name) : 'Свой звук уведомления'}</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
     <div class="m-body">
       <div class="sec">${esc(file.name)}</div>
       <div class="trim" id="trim"><canvas></canvas><div class="sel" id="tsel"><div class="h l"></div><div class="h r"></div></div><div class="playhead" id="tph"></div></div>
@@ -1353,13 +1461,22 @@ async function openTrimmer(file, onDone) {
       s.start(0, start, len);
       const out = await off.startRendering();
       const wav = encodeWav(out.getChannelData(0), rate);
-      await invoke('save_sound', { data: toBase64(wav) });
-      await invoke('set_setting', { key: 'sound', value: 'custom' });
-      soundCache.delete('custom');
-      S.customSound = true;
-      S.settings.sound = 'custom';
-      m.close();
-      toast('Свой звук сохранён и выбран', 'ok');
+      if (target) {
+        await invoke('save_sound', { data: toBase64(wav), target: target.id });
+        soundCache.delete(soundKey('own', target.id));
+        target.sound = 'own';
+        target.notify = true;
+        m.close();
+        toast(`Особый звук сохранён · ${target.name}`, 'ok');
+      } else {
+        await invoke('save_sound', { data: toBase64(wav), target: null });
+        await invoke('set_setting', { key: 'sound', value: 'custom' });
+        soundCache.delete('custom');
+        S.customSound = true;
+        S.settings.sound = 'custom';
+        m.close();
+        toast('Свой звук сохранён и выбран', 'ok');
+      }
       if (onDone) onDone();
     } catch (e) { toast(errText(e), 'err'); }
   });
@@ -1383,13 +1500,24 @@ function openSettings() {
         ${segRow('bg_ms', desk ? 'В фоне и в трее' : 'В фоне', 'Экономит трафик и батарею', BG_OPTS)}
         <p class="note-small">Входы контактов Telegram присылает сам и мгновенно — опрос нужен для остальных. Если Telegram попросит паузу, приложение само сбавит темп.</p>
       <div class="sec">Уведомления</div>
-        ${sw('notify', 'Сообщать о входе в сеть', 'Для каждого человека можно отключить колокольчиком')}
+        ${sw('notify', 'Сообщать о входе в сеть', 'Свой звук и громкость для человека — колокольчик в его карточке')}
+        <div class="vol-row"><div>Громкость<small>Для всех, у кого не задана своя</small></div>
+          <input type="range" class="range" id="s-vol" min="0" max="150" step="5" value="${S.settings.volume ?? 100}"><b class="mono" id="s-vol-v">${S.settings.volume ?? 100}%</b></div>
         <div class="sound-list" id="s-sounds"></div>
         <div class="row-btns">
           <button class="btn ghost" id="s-upload">${ic('i-upload')} Свой звук (до 10 с)</button>
           <button class="btn ghost" id="s-test">${ic('i-bell')} Проверить</button>
         </div>
         <input type="file" id="s-file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac" hidden>`}
+      ${guest ? '' : `<div class="sec">Запись 24/7 · сервер</div>
+        <p class="note-small" style="margin:0 0 10px">Выключенный телефон или компьютер ничего записать не может. Для круглосуточного журнала запустите <b>Online Eye Server</b> на машине, которая работает всегда (VPS, Raspberry Pi, домашний ПК) — инструкция в README. Приложение само подтянет всё, что пропустило.</p>
+        <label class="field"><span>Адрес сервера</span><input class="input" id="srv-url" placeholder="https://my-server.example:8787" autocomplete="off" spellcheck="false" value="${esc(S.settings.server_url || '')}"></label>
+        <label class="field"><span>Токен</span><input class="input mono" id="srv-token" placeholder="online-eye-server token" autocomplete="off" spellcheck="false" value="${esc(S.settings.server_token || '')}"></label>
+        <div class="row-btns" style="margin-top:0">
+          <button class="btn ghost" id="srv-check">Проверить</button>
+          <button class="btn ${S.settings.server_on ? 'danger' : 'primary'}" id="srv-toggle">${S.settings.server_on ? 'Отключить' : 'Подключить'}</button>
+        </div>
+        <div class="note-small" id="srv-status"></div>`}
       ${desk ? `<div class="sec">Система</div>
         ${sw('autostart', 'Автозапуск с Windows', 'Стартует тихо, сразу в трей')}
         ${sw('close_to_tray', 'Закрывать в трей', 'Крестик прячет окно, слежка продолжается')}
@@ -1442,22 +1570,71 @@ function openSettings() {
   const sounds = $('#s-sounds', m.el);
   if (sounds) sounds.onclick = e => {
     const play = e.target.closest('[data-play]');
-    if (play) { playSound(play.dataset.play); return; }
+    if (play) { playSound(play.dataset.play, S.settings.volume ?? 100); return; }
     const row = e.target.closest('.sound-row');
     if (!row) return;
-    save('sound', row.dataset.s).then(() => { drawSounds(); playSound(row.dataset.s); });
+    save('sound', row.dataset.s).then(() => { drawSounds(); playSound(row.dataset.s, S.settings.volume ?? 100); });
   };
+  const gvol = $('#s-vol', m.el);
+  if (gvol) {
+    gvol.oninput = () => { $('#s-vol-v', m.el).textContent = gvol.value + '%'; };
+    gvol.onchange = () => save('volume', Number(gvol.value)).then(() => playSound(S.settings.sound || 'drop', Number(gvol.value)));
+  }
   const up = $('#s-upload', m.el), file = $('#s-file', m.el);
   if (up) up.onclick = () => file.click();
   if (file) file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) openTrimmer(f, drawSounds); };
   const test = $('#s-test', m.el);
-  if (test) test.onclick = () => invoke('test_notification').catch(e => toast(errText(e), 'err'));
+  if (test) test.onclick = () => invoke('test_notification', { target: null }).catch(e => toast(errText(e), 'err'));
   const full = $('#s-full', m.el);
   if (full) full.onclick = async () => { await toggleFull(); full.innerHTML = `${ic('i-full')} ${S.full ? 'Выйти' : 'Включить'}`; };
   const folder = $('#s-folder', m.el);
   if (folder) folder.onclick = () => invoke('open_data_dir').catch(e => toast(errText(e), 'err'));
   const arch = $('#s-archive', m.el);
   if (arch) arch.onclick = () => { m.close(); openArchive(); };
+  // ---- 24/7 server
+  const srvStatus = $('#srv-status', m.el);
+  const showSrv = (html, kind = '') => { if (srvStatus) srvStatus.innerHTML = `<span style="color:${kind === 'ok' ? 'var(--accent)' : kind === 'err' ? 'var(--danger)' : 'inherit'}">${html}</span>`; };
+  const describe = v => {
+    const tg = { ok: 'Telegram подключён', not_logged_in: 'на сервере не выполнен вход в Telegram — запустите <span class="mono">online-eye-server login</span>', offline: 'сервер не может достучаться до Telegram', session_ended: 'сессия на сервере завершена — выполните login заново' }[v.telegram] || v.telegram;
+    return `Сервер ${esc(v.version)} · ${tg}${v.me ? ' · аккаунт ' + esc(v.me.name) : ''} · следит за ${v.targets}`;
+  };
+  const srvCheck = async () => {
+    const url = $('#srv-url', m.el).value.trim(), token = $('#srv-token', m.el).value.trim();
+    if (!url || !token) { showSrv('Укажите адрес и токен', 'err'); return null; }
+    showSrv('Проверяю…');
+    try { const v = await invoke('server_check', { url, token }); showSrv(describe(v), v.telegram === 'ok' ? 'ok' : ''); return v; }
+    catch (e) { showSrv(esc(errText(e)), 'err'); return null; }
+  };
+  const ck = $('#srv-check', m.el);
+  if (ck) ck.onclick = () => busy(ck, srvCheck);
+  const tg = $('#srv-toggle', m.el);
+  if (tg) tg.onclick = () => busy(tg, async () => {
+    if (S.settings.server_on) {
+      await save('server_on', false);
+      showSrv('Отключено. Уже скачанные записи остаются в журналах.');
+    } else {
+      const v = await srvCheck();
+      if (!v) return;
+      await save('server_url', $('#srv-url', m.el).value.trim());
+      await save('server_token', $('#srv-token', m.el).value.trim());
+      await save('server_on', true);
+      try { await invoke('server_sync'); showSrv(describe(v) + ' · синхронизировано', 'ok'); toast('Сервер подключён — журнал пишется круглосуточно', 'ok'); }
+      catch (e) { showSrv(esc(errText(e)), 'err'); }
+    }
+    setTimeout(() => {
+      if (!tg.isConnected) return;
+      tg.className = `btn ${S.settings.server_on ? 'danger' : 'primary'}`;
+      tg.textContent = S.settings.server_on ? 'Отключить' : 'Подключить';
+    }, 0);
+  });
+  if (srvStatus && S.settings.server_on) {
+    invoke('server_status').then(st => {
+      if (st.error) showSrv('Последняя синхронизация не удалась: ' + esc(st.error), 'err');
+      else if (st.last_ok) showSrv('Подключено · синхронизировано ' + esc(fmtAgo(st.last_ok)), 'ok');
+      else showSrv('Подключено · синхронизация…');
+    }).catch(() => {});
+  }
+
   const login = $('#s-login', m.el);
   if (login) login.onclick = () => { m.close(); guestLogin(); };
   const lo = $('#s-logout', m.el);

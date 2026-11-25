@@ -1,0 +1,36 @@
+# Online Eye Server — 24/7 journal.
+#   cd server
+#   docker compose run --rm online-eye login     # one-time Telegram login
+#   docker compose up -d                         # start, restarts automatically
+#   docker compose run --rm online-eye token     # token for the apps
+#
+# Optional: Cloudflare Tunnel (free HTTPS address, no open ports, no static IP).
+#   Create a tunnel in the Cloudflare dashboard (Zero Trust → Networks → Tunnels),
+#   point its public hostname to http://online-eye:8787, put the token into .env as
+#   TUNNEL_TOKEN=..., then:  docker compose --profile tunnel up -d
+services:
+  online-eye:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: online-eye-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./data:/data
+    environment:
+      - OE_INTERVAL_MS=5000
+      # Optional: API key instead of typing it during login
+      # - TG_API_ID=123456
+      # - TG_API_HASH=0123456789abcdef0123456789abcdef
+
+  cloudflared:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    depends_on:
+      - online-eye

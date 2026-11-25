@@ -21,11 +21,25 @@ class NotifyArgs {
   var sound: String? = null
 }
 
+@InvokeArg
+class BarsArgs {
+  var color: String = "#0b0e14"
+  var light: Boolean = false
+}
+
 /** Called from Rust: shows "X is online" and plays the chosen sound file. */
 @TauriPlugin
 class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
   private var player: MediaPlayer? = null
   private var nextId = 100
+
+  /** Matches the status/navigation bar area to the current theme. */
+  @Command
+  fun bars(invoke: Invoke) {
+    val args = invoke.parseArgs(BarsArgs::class.java)
+    (activity as? MainActivity)?.applyBars(args.color, args.light)
+    invoke.resolve()
+  }
 
   @SuppressLint("MissingPermission")
   @Command

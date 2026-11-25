@@ -95,9 +95,42 @@ jobs:
           name: android
           path: out/*
 
+  server:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: online-eye-server-linux-x86_64
+          - os: ubuntu-24.04-arm
+            name: online-eye-server-linux-arm64
+          - os: windows-latest
+            name: online-eye-server-windows.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - run: cargo build --release
+        working-directory: server
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p out
+          if [ -f server/target/release/online-eye-server.exe ]; then
+            cp server/target/release/online-eye-server.exe "out/${{ matrix.name }}"
+          else
+            cp server/target/release/online-eye-server "out/${{ matrix.name }}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, android]
+    needs: [windows, android, server]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -22,6 +22,12 @@ pub struct Settings {
     pub notify: bool,
     /// "none", a built-in sound name, or "custom".
     pub sound: String,
+    /// Notification volume, % (0-150).
+    pub volume: u8,
+    /// Online Eye Server (24/7 journal) connection.
+    pub server_on: bool,
+    pub server_url: String,
+    pub server_token: String,
 }
 
 impl Default for Settings {
@@ -35,6 +41,10 @@ impl Default for Settings {
             bg_ms: 30_000,
             notify: true,
             sound: "drop".into(),
+            volume: 100,
+            server_on: false,
+            server_url: String::new(),
+            server_token: String::new(),
         }
     }
 }
@@ -78,6 +88,12 @@ pub struct Target {
     pub guest: bool,
     #[serde(default)]
     pub bio: Option<String>,
+    /// Personal sound for this person (None = the common one; "own" = their own file).
+    #[serde(default)]
+    pub sound: Option<String>,
+    /// Personal volume, % (None = the common one).
+    #[serde(default)]
+    pub volume: Option<u8>,
 }
 
 fn yes() -> bool {
@@ -214,32 +230,33 @@ impl AccountDir {
     }
 
     pub fn append(&self, id: i64, events: &[Event]) {
-        if events.is_empty() {
-            return;
-        }
-        let path = self.log(id);
-        if let Some(p) = path.parent() {
-            let _ = fs::create_dir_all(p);
-        }
-        let mut buf = String::new();
-        for e in events {
-            if let Ok(s) = serde_json::to_string(e) {
-                buf.push_str(&s);
-                buf.push('\n');
-            }
-        }
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-            let _ = f.write_all(buf.as_bytes());
-        }
+        append_events(&self.log(id), events);
     }
 
     pub fn read_log(&self, id: i64) -> Vec<Event> {
-        let Ok(s) = fs::read_to_string(self.log(id)) else {
-            return Vec::new();
-        };
-        s.lines()
-            .filter_map(|l| serde_json::from_str::<Event>(l).ok())
-            .collect()
+        read_events(&self.log(id))
+    }
+
+    /// Copy of the journal kept by the 24/7 server (see `server/`).
+    pub fn remote_log(&self, id: i64) -> PathBuf {
+        self.0.join("logs").join(format!("{id}.remote.jsonl"))
+    }
+
+    pub fn read_remote(&self, id: i64) -> Vec<Event> {
+        read_events(&self.remote_log(id))
+    }
+
+    pub fn append_remote(&self, id: i64, events: &[Event]) {
+        append_events(&self.remote_log(id), events);
+    }
+
+    pub fn remote_state_path(&self) -> PathBuf {
+        self.0.join("remote_sync.json")
+    }
+
+    /// Local journal merged with the server copy: what the UI shows.
+    pub fn merged_log(&self, id: i64, synced_at: i64) -> Vec<Event> {
+        merge_logs(&self.read_log(id), &self.read_remote(id), synced_at)
     }
 
     pub fn last_event(&self, id: i64) -> Option<Event> {
@@ -251,6 +268,7 @@ impl AccountDir {
 
     pub fn clear_log(&self, id: i64) {
         let _ = fs::remove_file(self.log(id));
+        let _ = fs::remove_file(self.remote_log(id));
     }
 
     pub fn read_alive(&self) -> Option<i64> {
@@ -258,5 +276,194 @@ impl AccountDir {
     }
     pub fn write_alive(&self, t: i64) {
         let _ = write_atomic(&self.alive(), t.to_string().as_bytes());
+    }
+}
+
+pub fn read_events(path: &Path) -> Vec<Event> {
+    let Ok(s) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    s.lines().filter_map(|l| serde_json::from_str::<Event>(l).ok()).collect()
+}
+
+pub fn append_events(path: &Path, events: &[Event]) {
+    if events.is_empty() {
+        return;
+    }
+    if let Some(p) = path.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let mut buf = String::new();
+    for e in events {
+        if let Ok(s) = serde_json::to_string(e) {
+            buf.push_str(&s);
+            buf.push('\n');
+        }
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(buf.as_bytes());
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Span {
+    a: i64,
+    b: Option<i64>,
+    est: bool,
+}
+
+fn spans(ev: &[Event], open_end: Option<i64>) -> (Vec<Span>, Vec<i64>, Vec<(i64, String)>) {
+    let (mut out, mut blips, mut hidden) = (Vec::new(), Vec::new(), Vec::new());
+    let mut open: Option<i64> = None;
+    for e in ev {
+        let close = |open: &mut Option<i64>, out: &mut Vec<Span>, est: bool| {
+            if let Some(a) = open.take() {
+                out.push(Span { a, b: Some(e.t.max(a)), est });
+            }
+        };
+        match e.k.as_str() {
+            "on" => {
+                close(&mut open, &mut out, true);
+                open = Some(e.t);
+            }
+            "off" => close(&mut open, &mut out, e.est),
+            "seen" => {
+                if open.is_some() {
+                    close(&mut open, &mut out, false);
+                } else {
+                    blips.push(e.t);
+                }
+            }
+            "hidden" => {
+                close(&mut open, &mut out, true);
+                hidden.push((e.t, e.h.clone().unwrap_or_default()));
+            }
+            _ => {}
+        }
+    }
+    if let Some(a) = open {
+        out.push(Span { a, b: open_end.map(|x| x.max(a)), est: open_end.is_some() });
+    }
+    (out, blips, hidden)
+}
+
+/// Union of two observers' journals of the same person (this device + the 24/7 server).
+/// Overlapping sessions are joined, duplicates within a minute dropped. An open session in
+/// the server copy is treated as lasting until `remote_synced_at` (approximate).
+pub fn merge_logs(local: &[Event], remote: &[Event], remote_synced_at: i64) -> Vec<Event> {
+    if remote.is_empty() {
+        return local.to_vec();
+    }
+    const JOIN: i64 = 30_000;
+    const NEAR: i64 = 60_000;
+    let (mut sp, mut blips, mut hidden) = spans(local, None);
+    let (sp2, b2, h2) = spans(remote, Some(remote_synced_at));
+    sp.extend(sp2);
+    blips.extend(b2);
+    hidden.extend(h2);
+    sp.sort_by_key(|s| s.a);
+
+    let mut joined: Vec<Span> = Vec::new();
+    for s in sp {
+        if let Some(last) = joined.last_mut() {
+            let end = last.b.unwrap_or(i64::MAX);
+            if s.a <= end.saturating_add(JOIN) {
+                match (last.b, s.b) {
+                    (None, _) | (_, None) => {
+                        last.b = None;
+                        last.est = false;
+                    }
+                    (Some(b1), Some(b2)) if b2 > b1 => {
+                        last.b = Some(b2);
+                        last.est = s.est;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+        }
+        joined.push(s);
+    }
+
+    let inside = |t: i64| joined.iter().any(|s| t >= s.a - NEAR && t <= s.b.unwrap_or(i64::MAX).saturating_add(NEAR));
+    blips.sort_unstable();
+    let mut kept_blips: Vec<i64> = Vec::new();
+    for t in blips {
+        if !inside(t) && kept_blips.last().is_none_or(|p| t - p > NEAR) {
+            kept_blips.push(t);
+        }
+    }
+    hidden.sort_by_key(|h| h.0);
+    let mut kept_hidden: Vec<(i64, String)> = Vec::new();
+    for h in hidden {
+        if kept_hidden.last().is_none_or(|p| h.0 - p.0 > NEAR || p.1 != h.1) {
+            kept_hidden.push(h);
+        }
+    }
+
+    // (time, order, event): at equal times "off" sorts before "hidden" and "on".
+    let mut out: Vec<(i64, u8, Event)> = Vec::new();
+    for s in &joined {
+        out.push((s.a, 2, Event::on(s.a)));
+        if let Some(b) = s.b {
+            out.push((b, 0, Event::off(b, s.est)));
+        }
+    }
+    out.extend(kept_blips.into_iter().map(|t| (t, 1, Event::seen(t))));
+    out.extend(kept_hidden.into_iter().map(|(t, h)| (t, 1, Event::hidden(t, &h))));
+    out.sort_by_key(|x| (x.0, x.1));
+    out.into_iter().map(|x| x.2).collect()
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    fn kinds(v: &[Event]) -> Vec<(String, i64)> {
+        v.iter().map(|e| (e.k.clone(), e.t)).collect()
+    }
+
+    #[test]
+    fn server_fills_the_gap_while_device_was_off() {
+        let local = vec![Event::on(1_000), Event::off(100_000, false), Event::on(900_000)];
+        let remote = vec![
+            Event::on(1_500),
+            Event::off(99_000, false),
+            Event::on(400_000),
+            Event::off(500_000, false),
+            Event::on(901_000),
+        ];
+        let m = merge_logs(&local, &remote, 950_000);
+        assert_eq!(
+            kinds(&m),
+            vec![
+                ("on".into(), 1_000),
+                ("off".into(), 100_000),
+                ("on".into(), 400_000),
+                ("off".into(), 500_000),
+                ("on".into(), 900_000)
+            ]
+        );
+    }
+
+    #[test]
+    fn remote_open_session_ends_at_sync_time() {
+        let m = merge_logs(&[], &[Event::on(10_000)], 70_000);
+        assert_eq!(kinds(&m), vec![("on".into(), 10_000), ("off".into(), 70_000)]);
+        assert!(m[1].est);
+    }
+
+    #[test]
+    fn duplicate_blips_and_hidden_collapse() {
+        let local = vec![Event::seen(50_000), Event::hidden(200_000, "recently")];
+        let remote = vec![Event::seen(70_000), Event::hidden(210_000, "recently")];
+        let m = merge_logs(&local, &remote, 300_000);
+        assert_eq!(kinds(&m), vec![("seen".into(), 50_000), ("hidden".into(), 200_000)]);
+    }
+
+    #[test]
+    fn no_remote_means_local_unchanged() {
+        let local = vec![Event::on(1), Event::off(2, true)];
+        assert_eq!(kinds(&merge_logs(&local, &[], 0)), kinds(&local));
     }
 }

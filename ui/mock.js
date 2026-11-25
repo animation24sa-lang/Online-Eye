@@ -37,7 +37,7 @@ const state = () => ({
   stage, guest, has_api: true, custom_sound: false,
   platform: location.search.includes('android') ? 'android' : 'desktop',
   me: stage === 'ready' && !guest ? { id: 1, name: 'Саша', username: 'sasha' } : null,
-  settings: { theme: localStorage.getItem('theme') || 'night', autostart: true, close_to_tray: true, fg_ms: 1000, bg_ms: 30000, notify: true, sound: 'drop' },
+  settings: { theme: localStorage.getItem('theme') || 'night', autostart: true, close_to_tray: true, fg_ms: 1000, bg_ms: 30000, notify: true, sound: 'drop', volume: 100, server_on: false, server_url: '', server_token: '' },
   version: '1.1.0', phone: '+79990000000'
 });
 const api = {
@@ -60,7 +60,11 @@ const api = {
   get_sound: () => null,
   logout: () => { stage = 'phone'; guest = false; },
   reset_login: () => null,
-  win_fullscreen: () => false
+  win_fullscreen: () => false,
+  server_check: ({ url }) => { if (!url.includes('8787')) throw 'Сервер недоступен — проверьте адрес и что он запущен'; return { ok: true, version: '1.2.0', telegram: 'ok', me: { name: 'Саша' }, targets: 3 }; },
+  server_sync: () => ({ last_ok: Date.now() }),
+  server_status: () => ({ last_ok: Date.now() - 30000 }),
+  set_target_alert: ({ id, notify, sound, volume }) => { const p = people.find(x => x.id === id); if (p) Object.assign(p, { notify, sound, volume }); return null; }
 };
 export async function invoke(cmd, args = {}) {
   await new Promise(r => setTimeout(r, 200));

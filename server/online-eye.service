@@ -1,0 +1,19 @@
+# systemd unit for running Online Eye Server without Docker.
+#   sudo mkdir -p /opt/online-eye && sudo cp online-eye-server /opt/online-eye/
+#   cd /opt/online-eye && sudo ./online-eye-server login
+#   sudo cp online-eye.service /etc/systemd/system/ && sudo systemctl enable --now online-eye
+#   journalctl -u online-eye -f        # live log of who goes online
+[Unit]
+Description=Online Eye Server (24/7 Telegram online journal)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/online-eye
+Environment=OE_DATA=/opt/online-eye/data
+ExecStart=/opt/online-eye/online-eye-server run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

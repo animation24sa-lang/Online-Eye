@@ -16,6 +16,16 @@ pub fn plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
+pub fn bars(app: &AppHandle, color: &str, light: bool) {
+    if let Some(n) = app.try_state::<Notifier>() {
+        let handle = n.0.clone();
+        let payload = json!({ "color": color, "light": light });
+        std::thread::spawn(move || {
+            let _ = handle.run_mobile_plugin::<serde_json::Value>("bars", payload);
+        });
+    }
+}
+
 pub fn notify(app: &AppHandle, title: &str, body: &str, sound: Option<String>) {
     if let Some(n) = app.try_state::<Notifier>() {
         let handle = n.0.clone();
