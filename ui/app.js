@@ -866,7 +866,7 @@ function subHtml(t, tracked = true) {
   switch (st.kind) {
     case 'online': return 'в сети';
     case 'offline': return esc('был(а) ' + fmtAgo(st.last_seen));
-    case 'hidden': return `<s>${HIDDEN_TG[st.hidden] || 'скрыто'}</s>` + (tracked ? ` <span class="reg">· ${t.reg ? 'зафикс. ' + esc(fmtAgo(t.reg)) : 'нет записей'}</span>` : '');
+    case 'hidden': return `<s>${HIDDEN_TG[st.hidden] || 'скрыто'}</s>` + (tracked ? ` <span class="reg">· ${t.reg ? 'заход ' + esc(fmtAgo(t.reg)) : 'заходов пока нет'}</span>` : '');
     case 'guest': return 'статус после входа';
     default: return 'обновление…';
   }
@@ -1046,8 +1046,8 @@ function statusBlock(p) {
     return `<div class="status-pill"><i></i><span>${p.reg ? 'в последний раз зафиксирован(а) ' + esc(fmtAgo(p.reg)) : 'записей нет'}</span></div>`;
   }
   if (st.kind === 'hidden') {
-    return `<div class="st-hidden" title="Человек скрыл время захода в Telegram"><s>${HIDDEN_TG[st.hidden] || 'скрыто'}</s>
-      <span>${p.reg ? 'Зафиксировано: ' + esc(fmtAgo(p.reg)) : 'Пока ни разу не зафиксирован(а) в сети'}</span></div>`;
+    return `<div class="st-hidden" title="Последний заход, зафиксированный Online Eye"><s>${HIDDEN_TG[st.hidden] || 'скрыто'}</s>
+      <span class="${p.reg ? 'seen' : ''}">Последний заход: ${p.reg ? esc(fmtAgo(p.reg)) : 'ещё не зафиксирован'}</span></div>`;
   }
   if (st.d !== undefined && st.kind !== 'online') {
     const main = st.kind === 'offline' ? 'не в сети' : S.discState?.state === 'ok' ? 'нет общего сервера с ботом' : 'ждём подключения бота';
@@ -1208,18 +1208,6 @@ function rowsWithGaps(sorted, d0, d1, enterFn) {
   return rows.join('');
 }
 
-/** Why a person with a hidden status has no visits (and what can be done). */
-function hiddenNoteHtml(p) {
-  const st = p.status || {};
-  if (st.kind !== 'hidden' || p.archived) return '';
-  if (st.hidden === 'by_me') {
-    return `<div class="hid-note warn">${ic('i-alert')}<div><b>Вы скрыли своё время захода — поэтому Telegram скрывает от вас и чужое.</b>
-      <span>Это правило взаимности Telegram. Откройте Telegram → <i>Настройки → Конфиденциальность → Время захода</i> и выберите «Все» — или добавьте этого человека в исключения «Всегда показывать». После этого заходы начнут записываться сами.</span></div></div>`;
-  }
-  return `<div class="hid-note">${ic('i-lock')}<div><b>${esc(p.name)} скрыл(а) от вас время захода и статус «в сети».</b>
-    <span>Telegram не сообщает, когда этот человек в сети, — никому, кроме тех, кому он сам разрешил. Поэтому заходов здесь нет: это не ошибка приложения, и обойти это нельзя. Если человек откроет статус, записи появятся сами — наблюдение продолжается.</span></div></div>`;
-}
-
 function renderDay(mode) {
   const p = personOf(S.selected);
   const body = $('#d-body');
@@ -1233,7 +1221,7 @@ function renderDay(mode) {
   if (mode === 'full' || !S.keys) {
     mode = 'full';
     S.keys = new Set(inDay.map(s => s.type + s.start));
-    body.innerHTML = `${hiddenNoteHtml(p)}
+    body.innerHTML = `
       <div class="stats" id="d-stats"></div>
       <div class="day-bar"><div class="days" id="d-days"></div>
         <label class="date-pick" title="Открыть любую дату"><input type="date" id="d-date"></label></div>
@@ -1656,11 +1644,6 @@ function onAdded(t, open) {
   S.archive.delete(t.id);
   renderList(false, t.id);
   toast(`${t.name} — наблюдение включено`, 'ok');
-  if (t.status?.kind === 'hidden') {
-    setTimeout(() => toast(t.status.hidden === 'by_me'
-      ? 'Вы скрыли своё время захода — Telegram скрывает и чужое. Подробности — в карточке человека.'
-      : `${t.name} скрыл(а) статус «в сети» — Telegram не показывает его заходы.`), 600);
-  }
   if (open || (!S.selected && !isNarrow())) { S.logs.delete(t.id); select(t.id); }
 }
 

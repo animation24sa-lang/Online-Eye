@@ -963,14 +963,5 @@ body.msgr-discord .net:hover span { text-decoration: underline; }
 .t-item.st-idle .t-sub { color: #f0b232; }
 .t-item.st-dnd .t-sub { color: #f23f43; }
 
-/* Why a hidden-status person has no visits */
-.hid-note {
-  display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; padding: 14px 16px; border-radius: 16px;
-  background: var(--surface2); border: 1px solid var(--border); animation: fadeIn .3s;
-}
-.hid-note > .ic { color: var(--muted); margin-top: 2px; }
-.hid-note b { display: block; margin-bottom: 4px; font-weight: 600; }
-.hid-note span { color: var(--muted); font-size: 13px; line-height: 1.5; }
-.hid-note i { font-style: normal; color: var(--text); }
-.hid-note.warn { background: rgba(245, 165, 36, .08); border-color: rgba(245, 165, 36, .3); }
-.hid-note.warn > .ic { color: #f5a524; }
+/* Last visit recorded by the app, under a hidden Telegram status */
+.st-hidden span.seen { color: var(--accent); text-shadow: 0 0 12px rgba(var(--accent-rgb), .35); }

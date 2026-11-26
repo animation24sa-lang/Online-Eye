@@ -26,7 +26,7 @@
   - "Day": current status (with a live timer), a 24-hour activity strip and a log of every visit with durations and gaps; jump to **any date** since tracking began.
   - "History & charts": 7 / 30 / 90 days, all time or **a custom date range**; visits or time online per day (weeks/months for long ranges), by hour of day, and a weekday × hour heat map; totals — time online, visits, average and longest session, busiest hour; a day-by-day log for the period.
 - **Updates without pauses**: the app picks by itself how often to ask Telegram — as often as Telegram allows without forcing a pause. Telegram pushes your contacts' visits instantly, and exit times come from Telegram itself, accurate to the second.
-- **Hidden status**: if someone hides their last seen, you see a struck-out "last seen recently" and an explanation of why their visits can't be seen (see "Limitations").
+- **Hidden status**: if someone hides their last seen, you see a struck-out "last seen recently" and under it the **last visit** the app itself recorded.
 - **Logs** — an archive of everyone you've ever watched (including people removed from the list): tracking start date, number of visits, total time, last recorded visit. Records are kept forever.
 - **"Came online" notifications** with custom sounds: 5 built-in ones or **your own** from any audio file — if it's longer than 10 seconds you pick and preview the fragment you want. Master volume 0–150 %.
 - **Per person** (the bell on their card): turn notifications on/off, pick a sound or a **special sound** just for them, their own volume.
@@ -69,8 +69,8 @@ Download from the **Releases** page:
 
 Online Eye connects to Telegram as a regular client (like Telegram Desktop) over MTProto and sees exactly what your account sees:
 
-- **If someone hides their last seen** (*Privacy → Last Seen*), Telegram hides their "online" status too and only shows "last seen recently". Telegram doesn't tell anyone when such a person is online, except people they allowed, so there will be no visits in the log. This is not a bug and can't be bypassed; if the person makes their status visible again, records appear by themselves.
-- **If you hid your own last seen**, Telegram hides other people's from you in return (the reciprocity rule). The app detects this case and tells you what to do: *Privacy → Last Seen* → "Everybody", or add the people you watch to the "Always share with" exceptions.
+- If someone hides their last seen (*Privacy → Last Seen*), Telegram only shows "last seen recently". Online Eye shows it struck out, next to the last visit recorded by the app itself.
+- If **you** hid your own last seen, Telegram won't show you other people's (the reciprocity rule).
 - Sessions that happened while the app was off are marked as "Was online" with the known exit time.
 - If you ask too often, Telegram forces a pause. The app remembers what pace Telegram tolerates and stays just below the limit, so pauses practically never happen.
 - In Telegram's "Active sessions" the app appears as **Online Eye · Windows / Android** — you can end it there.
