@@ -94,7 +94,7 @@ const S = {
   targets: new Map(), order: [], selected: null, archive: new Map(),
   view: 'person', tab: 'day', logs: new Map(), day: null, keys: null, net: true,
   range: { preset: '7', from: null, to: null }, metric: 'entries', histDays: 20, full: false,
-  msgr: localStorage.getItem('oe-msgr') || 'telegram'
+  msgr: localStorage.getItem('oe-msgr') || 'telegram', selBy: {}, discState: null
 };
 
 document.documentElement.dataset.theme =
@@ -107,10 +107,13 @@ document.documentElement.dataset.theme =
 // outside apps at all, so they are not listed. Discord is planned (own bot).
 const MSGRS = [
   ['telegram', 'Telegram', 'm-telegram', 'active', '#29a9ea'],
-  ['discord', 'Discord', 'm-discord', 'soon', '#5865f2'],
+  ['discord', 'Discord', 'm-discord', 'active', '#5865f2'],
   ['whatsapp', 'WhatsApp', 'm-whatsapp', 'closed', '#25d366']
 ];
 const msgrOf = id => MSGRS.find(m => m[0] === id) || MSGRS[0];
+// Messengers with real tracking (own list + journal) vs. info-only panels.
+const LIVE_MSGRS = ['telegram', 'discord'];
+const isInfoMsgr = id => !LIVE_MSGRS.includes(id);
 function msgrTheme(id) {
   return localStorage.getItem('oe-theme-' + id) || localStorage.getItem('theme') || 'night';
 }
@@ -130,7 +133,6 @@ function setTheme(t) {
 function renderSwitch() {
   const host = $('#msgr-switch');
   if (!host) return;
-  if (S.guest) { host.innerHTML = ''; return; }
   const [, name, icon, , color] = msgrOf(S.msgr);
   host.innerHTML = `<button class="msgr-btn" id="msgr-btn" aria-haspopup="true">
       <span class="m-ico" style="color:${color}">${ic(icon)}</span>
@@ -178,26 +180,26 @@ function closeSwitch() {
 
 function switchMsgr(id) {
   if (!msgrOf(id) || id === S.msgr) { applyMsgrTheme(id); return; }
+  const prev = S.msgr;
   S.msgr = id;
   localStorage.setItem('oe-msgr', id);
   applyMsgrTheme(id);
   renderSwitch();
-  document.body.classList.toggle('other-msgr', id !== 'telegram');
-  if (id === 'telegram') {
-    $('#net').style.display = S.guest ? 'none' : '';
-    $('#guest-banner').hidden = !S.guest;
-    // Always rebuild the people list — it was replaced by the other messenger's placeholder.
-    renderList(true);
-    if (S.view === 'archive') openArchive();
-    else if (S.selected != null && personOf(S.selected)) select(S.selected, S.tab);
-    else { S.selected = null; renderDetail('full'); }
-  } else {
-    renderOtherMsgr(id);
-  }
+  document.body.classList.toggle('other-msgr', isInfoMsgr(id));
+  // Each messenger remembers its own selected person.
+  S.selBy[prev] = S.selected;
+  S.selected = S.selBy[id] ?? null;
+  S.view = 'person';
+  S.logs.clear();
+  $('#btn-archive').style.display = id === 'telegram' && !S.guest ? '' : 'none';
+  if (id === 'telegram') loadTelegram();
+  else if (id === 'discord') showDiscord();
+  else renderOtherMsgr(id);
 }
 function applyMsgrTheme(id) {
   const t = msgrTheme(id);
   setTheme(t);
+  MSGRS.forEach(m => document.body.classList.toggle('msgr-' + m[0], m[0] === id));
   $$('.theme-opt').forEach(x => x.classList.toggle('sel', x.dataset.t === t));
 }
 
@@ -216,29 +218,352 @@ function openMsgrTheme(id) {
   }));
 }
 
-/** Screen shown when a non-Telegram messenger is selected. */
+/** Info-only screen for a messenger that cannot be tracked (WhatsApp). */
 function renderOtherMsgr(id) {
   closeSwitch();
-  const [, name, icon, state, color] = msgrOf(id);
+  const [, name, icon, , color] = msgrOf(id);
   $('#count').textContent = '';
   $('#net').style.display = 'none';
   $('#guest-banner').hidden = true;
-  const note = state === 'closed'
-    ? 'Наблюдение закрыто.'
-    : 'Наблюдение появится в следующем обновлении.';
-  $('#list').innerHTML = `<button class="empty-list msgr-empty" id="msgr-empty"><svg style="color:${color}"><use href="#${icon}"/></svg><div>${esc(name)}<br>${note}<br><span class="link">подробнее</span></div></button>`;
+  $('#list').innerHTML = `<button class="empty-list msgr-empty" id="msgr-empty"><svg style="color:${color}"><use href="#${icon}"/></svg><div>${esc(name)}<br>Наблюдение закрыто.<br><span class="link">почему</span></div></button>`;
   $('#msgr-empty').onclick = () => { if (isNarrow()) slideIn(); };
-  const body = id === 'whatsapp'
-    ? `<p class="confirm-text">Подвязать контакты по номеру телефона нельзя: за это WhatsApp может заблокировать ваш номер. Поэтому такую функцию мы закрыли.</p>
-       <p class="note-small">Статус «в сети» в WhatsApp доступен только тому, кто вошёл в аккаунт под своим номером, — а это и есть риск бана. Безопасного способа следить «просто по номеру» со стороны нет.</p>`
-    : `<p class="confirm-text">Online Eye сможет вести журнал статусов в Discord через вашего бота: он видит людей с общих серверов (в сети / не активен / не беспокоить / не в сети), а дальше — как в Telegram: журнал, графики, уведомления.</p>
-       <p class="note-small">Discord не показывает статус тех, с кем у вас нет общего сервера, — это ограничение самого Discord, обойти его нельзя. Эту часть добавим следующим обновлением.</p>`;
   $('#detail').innerHTML = `<div class="welcome"><button class="icon-btn back-btn msgr-back" id="msgr-back">${ic('i-back')}</button><div>
     <svg class="big" style="color:${color}"><use href="#${icon}"/></svg>
-    <h2>${esc(name)}${state === 'closed' ? '<span class="badge">закрыто</span>' : '<span class="badge">скоро</span>'}</h2>
-    <div class="msgr-panel">${body}</div></div></div>`;
+    <h2>${esc(name)}<span class="badge">закрыто</span></h2>
+    <div class="msgr-panel">
+      <p class="confirm-text">Невозможно подвязать ваши контакты по номеру телефона: за это WhatsApp может заблокировать ваш номер. Поэтому такую функцию мы закрыли.</p>
+      <div class="why-list">
+        <div><b>Без входа в аккаунт — никак.</b><span>WhatsApp показывает «в сети» только тем, кто вошёл в свой аккаунт, и только если человек это не скрыл. Со стороны, «просто по номеру», статус не виден никому.</span></div>
+        <div><b>Через ваш номер — риск бана.</b><span>Для этого нужен неофициальный клиент WhatsApp. WhatsApp находит такие клиенты и блокирует номера, иногда навсегда. Рисковать вашим номером мы не будем.</span></div>
+      </div>
+    </div></div></div>`;
   const back = $('#msgr-back');
   if (back) back.onclick = slideOut;
+}
+
+/* ---------- Discord ---------- */
+const DC_COLOR = '#5865f2';
+const DC_PORTAL = 'https://discord.com/developers/applications';
+const DC_STATES = {
+  off: 'запуск…',
+  no_token: 'бот не подключён',
+  connecting: 'подключение к Discord…',
+  ok: 'подключено',
+  error: 'нет связи с Discord · переподключение…',
+  bad_token: 'Discord не принял токен',
+  no_intent: 'не включён Presence Intent'
+};
+const dcInvite = st => (st?.app_id ? `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(st.app_id)}&scope=bot&permissions=0` : '');
+const dcIcon = (cls = '') => `<svg class="${cls}" style="color:${DC_COLOR}"><use href="#m-discord"/></svg>`;
+
+/** What is wrong with the bot right now (or '' when it works). */
+function dcProblem(st) {
+  if (!st?.has_token) return '';
+  switch (st.state) {
+    case 'bad_token': return 'Discord отклонил токен. Откройте портал разработчика → Bot → Reset Token, скопируйте новый токен и вставьте его сюда.';
+    case 'no_intent': return 'В портале разработчика откройте Bot → Privileged Gateway Intents, включите Presence Intent и Server Members Intent и нажмите Save Changes. Затем нажмите «Сохранить» здесь.';
+    case 'error': return 'Не удаётся связаться с Discord. Проверьте интернет — приложение переподключится само.';
+    case 'ok': return st.guilds ? '' : 'Бот ещё не добавлен ни на один сервер. Нажмите «Пригласить бота» и выберите сервер, где есть люди, за которыми хотите наблюдать.';
+    default: return '';
+  }
+}
+
+async function showDiscord() {
+  closeSwitch();
+  $('#guest-banner').hidden = true;
+  $('#count').textContent = '';
+  let st = S.discState || {};
+  try { st = await invoke('discord_status'); } catch (e) { toast(errText(e), 'err'); }
+  if (S.msgr !== 'discord') return;
+  S.discState = st;
+  let list = [];
+  if (st.has_token) { try { list = await invoke('discord_list'); } catch (e) { toast(errText(e), 'err'); } }
+  if (S.msgr !== 'discord') return;
+  S.targets.clear(); S.order = []; S.logs.clear();
+  for (const t of list) { S.targets.set(t.id, t); S.order.push(t.id); }
+  if (S.selected != null && !S.targets.has(S.selected)) S.selected = null;
+  renderDiscordNet();
+  renderList(true);
+  if (S.selected != null) select(S.selected, S.tab);
+  else if (S.order.length && !isNarrow()) select(S.order[0]);
+  else renderDetail('full');
+}
+
+/** Connection line under the sidebar header (click → bot settings). */
+function renderDiscordNet() {
+  if (S.msgr !== 'discord') return;
+  const n = $('#net'), st = S.discState || {};
+  n.style.display = st.has_token ? '' : 'none';
+  n.classList.remove('flood');
+  n.style.setProperty('--flood-p', '0');
+  const ok = st.state === 'ok';
+  n.classList.toggle('down', !ok);
+  n.classList.toggle('bad', st.state === 'bad_token' || st.state === 'no_intent');
+  $('span', n).textContent = ok
+    ? `${st.me ? st.me + ' · ' : ''}серверов: ${st.guilds || 0}`
+    : DC_STATES[st.state] || DC_STATES.off;
+  // The live/unknown wording of every row depends on the connection.
+  S.order.forEach(id => updateItem(S.targets.get(id)));
+  if (S.view === 'person' && S.targets.has(S.selected)) updateHead(S.targets.get(S.selected));
+  if (S.selected == null && $('#dc-welcome')) renderDetail('full');
+}
+
+function discordWelcomeHtml() {
+  const st = S.discState || {};
+  if (!st.has_token) {
+    return `<div class="welcome" id="dc-welcome"><div class="dc-hero">
+      <div class="dc-logo">${dcIcon()}</div>
+      <h2>Наблюдение в Discord</h2>
+      <p>Нужен свой бот — каждый создаёт его для себя, бесплатно, примерно за 3 минуты. Бот видит статус людей на серверах, куда вы его пригласите.</p>
+      <div class="dc-chips"><span><i class="c-on"></i>в сети</span><span><i class="c-idle"></i>неактивен</span><span><i class="c-dnd"></i>не беспокоить</span><span><i class="c-off"></i>не в сети</span></div>
+      <div class="row-btns" style="justify-content:center">
+        <button class="btn primary sm" id="w-guide">${ic('i-book')} Инструкция с картинками</button>
+        <button class="btn ghost sm" id="w-bot">${ic('i-key')} У меня есть токен</button>
+      </div></div></div>`;
+  }
+  const prob = dcProblem(st);
+  return `<div class="welcome" id="dc-welcome"><div class="dc-hero">
+    <div class="dc-logo">${dcIcon()}</div>
+    <h2>${S.order.length ? 'Выберите человека слева' : 'Добавьте первого человека'}</h2>
+    <p>${S.order.length ? 'Журнал входов и выходов из сети ведётся, пока бот подключён.' : 'Нажмите «Добавить» и вставьте ID пользователя Discord — человек ничего не узнает.'}</p>
+    ${prob ? `<div class="dc-warn">${ic('i-alert')}<span>${esc(prob)}</span></div>` : ''}
+    <div class="row-btns" style="justify-content:center">
+      <button class="btn primary sm" id="w-add">${ic('i-plus')} Добавить человека</button>
+      <button class="btn ghost sm" id="w-bot">${ic('i-key')} Бот и токен</button>
+      <button class="btn ghost sm" id="w-guide">${ic('i-book')} Инструкция</button>
+    </div></div></div>`;
+}
+function bindDiscordWelcome(el) {
+  const a = $('#w-add', el); if (a) a.onclick = openAdd;
+  const b = $('#w-bot', el); if (b) b.onclick = openDiscordBot;
+  const g = $('#w-guide', el); if (g) g.onclick = () => openDiscordGuide(0);
+}
+
+/** Bot token dialog: connect, check state, invite, disconnect. */
+function openDiscordBot() {
+  const st = S.discState || {};
+  const prob = dcProblem(st);
+  const inv = dcInvite(st);
+  const ok = st.state === 'ok';
+  const m = modal(`<div class="m-head"><h3>Бот Discord</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
+    <div class="m-body">
+      ${st.has_token ? `<div class="dc-card ${ok ? 'ok' : 'down'}">
+        <div class="dc-logo sm">${dcIcon()}</div>
+        <div><b>${esc(st.me || 'Ваш бот')}</b><small>${esc(DC_STATES[st.state] || '')}${ok ? ` · серверов: ${st.guilds || 0} · людей: ${st.targets || 0}` : ''}</small></div></div>
+        ${prob ? `<div class="dc-warn">${ic('i-alert')}<span>${esc(prob)}</span></div>` : ''}` : `<p class="confirm-text" style="margin-bottom:10px">Вставьте токен своего бота. Ещё нет бота? Его можно создать за 3 минуты — смотрите инструкцию.</p>`}
+      <div class="sec">${st.has_token ? 'Новый токен' : 'Токен бота'}</div>
+      <form id="dc-f" autocomplete="off">
+        <div class="pw-row"><input class="input mono" id="dc-token" type="password" placeholder="${st.has_token ? 'вставьте, чтобы заменить текущий' : 'MTA2…'}" spellcheck="false" autocomplete="off">
+          <button type="button" class="icon-btn" id="dc-eye" title="Показать">${ic('i-eye')}</button></div>
+        <p class="note-small">${ic('i-lock')} Токен хранится только на этом устройстве и уходит только в Discord. Никому его не показывайте — это как пароль от бота.</p>
+        <div class="row-btns">
+          <button type="button" class="btn ghost" id="dc-guide">${ic('i-book')} Инструкция</button>
+          ${inv ? `<button type="button" class="btn ghost" id="dc-inv">${ic('i-plus')} Пригласить бота на сервер</button>` : ''}
+        </div>
+        <div class="btn-row" style="margin-top:16px">
+          ${st.has_token ? `<button type="button" class="btn danger" id="dc-off">Отключить</button>` : ''}
+          <button class="btn primary" id="dc-save" style="width:auto;min-width:130px">${st.has_token ? 'Сохранить' : 'Подключить'}</button>
+        </div>
+      </form>
+    </div>`);
+  const inp = $('#dc-token', m.el);
+  setTimeout(() => inp.focus(), 60);
+  $('#dc-eye', m.el).onclick = () => { inp.type = inp.type === 'password' ? 'text' : 'password'; };
+  $('#dc-guide', m.el).onclick = () => { m.close(); openDiscordGuide(st.has_token ? 3 : 0); };
+  const ib = $('#dc-inv', m.el); if (ib) ib.onclick = () => invoke('open_url', { url: inv });
+  const apply = res => { S.discState = res; if (S.msgr === 'discord') showDiscord(); };
+  $('#dc-f', m.el).onsubmit = e => {
+    e.preventDefault();
+    const token = inp.value.trim();
+    if (!token) {
+      if (st.has_token && st.state !== 'no_intent') { shake(inp); return; }
+      // Same token again: just reconnect (e.g. after enabling the intent).
+    }
+    busy($('#dc-save', m.el), async () => {
+      try {
+        const res = await invoke(token ? 'discord_set_token' : 'discord_reconnect', token ? { token } : {});
+        m.close();
+        toast(token ? 'Бот подключён' : 'Переподключаемся…', 'ok');
+        apply(res);
+        if (token && !(res?.guilds)) setTimeout(() => openDiscordGuide(3), 300);
+      } catch (err) { shake(inp); toast(errText(err), 'err'); }
+    });
+  };
+  const off = $('#dc-off', m.el);
+  if (off) off.onclick = async () => {
+    if (!(await confirmDlg('Отключить бота?', 'Наблюдение в Discord остановится. Список людей и журналы сохранятся.', 'Отключить'))) return;
+    try { apply(await invoke('discord_set_token', { token: '' })); m.close(); toast('Бот отключён', 'ok'); }
+    catch (err) { toast(errText(err), 'err'); }
+  };
+}
+
+function openAddDiscord() {
+  const st = S.discState || {};
+  if (!st.has_token) { toast('Сначала подключите бота Discord'); openDiscordBot(); return; }
+  const m = modal(`<div class="m-head"><h3>Добавить из Discord</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
+    <div class="m-body">
+      <div class="sec">ID пользователя Discord</div>
+      <form class="add-row" id="add-f"><input class="input mono" id="add-q" placeholder="например 412345678901234567" autocomplete="off" spellcheck="false">
+        <button class="btn primary" title="Добавить">${ic('i-plus')}</button></form>
+      <div class="search-hint">${ic('i-search')}Человек должен быть на сервере, куда приглашён ваш бот. Он не получит никаких уведомлений.</div>
+      <div class="dc-steps">
+        <div><b>1</b><span>В Discord: <i>Настройки → Расширенные</i> → включите <i>«Режим разработчика»</i>.</span></div>
+        <div><b>2</b><span>Нажмите правой кнопкой на человека (на телефоне — откройте профиль → <i>⋯</i>) → <i>«Копировать ID пользователя»</i>.</span></div>
+        <div><b>3</b><span>Вставьте ID сюда и нажмите <i>+</i>.</span></div>
+      </div>
+      <button class="link-btn" id="add-guide">${ic('i-book')} Подробная инструкция с картинками</button>
+    </div>`);
+  const q = $('#add-q', m.el);
+  setTimeout(() => q.focus(), 50);
+  $('#add-guide', m.el).onclick = () => { m.close(); openDiscordGuide(4); };
+  $('#add-f', m.el).onsubmit = e => {
+    e.preventDefault();
+    const v = q.value.trim();
+    if (!v) { shake(q); return; }
+    busy($('#add-f button', m.el), async () => {
+      try { onAdded(await invoke('discord_add', { query: v }), true); q.value = ''; m.close(); }
+      catch (err) { shake(q); toast(errText(err), 'err'); }
+    });
+  };
+}
+
+/* Illustrated, in-app guide: how to create your own Discord bot. */
+const GUIDE_ART = {
+  // 1. Developer portal → New Application
+  app: `<svg viewBox="0 0 360 200" class="g-art"><g class="g-win"><rect x="20" y="14" width="320" height="172" rx="12"/></g>
+    <rect class="g-bar" x="20" y="14" width="320" height="26" rx="12"/><rect class="g-bar" x="20" y="28" width="320" height="12"/>
+    <circle class="g-dot" cx="36" cy="27" r="3.5"/><circle class="g-dot" cx="48" cy="27" r="3.5"/><circle class="g-dot" cx="60" cy="27" r="3.5"/>
+    <rect class="g-url" x="78" y="20" width="200" height="14" rx="7"/><text class="g-t xs" x="88" y="30.5">discord.com/developers/applications</text>
+    <text class="g-t h" x="40" y="66">Applications</text>
+    <g class="g-pulse"><rect class="g-acc" x="232" y="52" width="92" height="22" rx="6"/><text class="g-t w" x="244" y="67">New Application</text></g>
+    <rect class="g-line" x="40" y="88" width="120" height="8" rx="4"/><rect class="g-line" x="40" y="102" width="80" height="8" rx="4"/>
+    <g class="g-pop"><rect class="g-card" x="92" y="112" width="176" height="62" rx="9"/>
+      <text class="g-t xs" x="104" y="129">NAME</text><rect class="g-input" x="104" y="134" width="152" height="16" rx="4"/>
+      <text class="g-t s" x="110" y="146">Online Eye</text><rect class="g-acc" x="206" y="155" width="50" height="13" rx="4"/><text class="g-t w xs" x="216" y="164.5">Create</text></g>
+    <g transform="translate(296 66)"><path class="g-cursor" d="M0 0 L0 16 L4.5 12 L7.5 19 L10 18 L7 11 L13 11 Z"/></g></svg>`,
+  // 2. Bot → Privileged Gateway Intents
+  intent: `<svg viewBox="0 0 360 200" class="g-art"><g class="g-win"><rect x="20" y="14" width="320" height="172" rx="12"/></g>
+    <rect class="g-side" x="20" y="14" width="92" height="172" rx="12"/><rect class="g-side" x="96" y="14" width="16" height="172"/>
+    <text class="g-t xs" x="32" y="40">General</text><text class="g-t xs" x="32" y="58">Installation</text><text class="g-t xs" x="32" y="76">OAuth2</text>
+    <rect class="g-acc" x="28" y="84" width="76" height="18" rx="5"/><text class="g-t w xs" x="34" y="96">Bot</text>
+    <text class="g-t xs" x="32" y="118">Emojis</text>
+    <text class="g-t s b" x="128" y="42">Privileged Gateway Intents</text>
+    <g class="g-pulse"><rect class="g-hl" x="122" y="54" width="206" height="30" rx="7"/></g>
+    <text class="g-t s" x="132" y="73">Presence Intent</text><rect class="g-on" x="290" y="62" width="28" height="14" rx="7"/><circle class="g-knob" cx="311" cy="69" r="5"/>
+    <text class="g-t s" x="132" y="105">Server Members Intent</text><rect class="g-on" x="290" y="94" width="28" height="14" rx="7"/><circle class="g-knob" cx="311" cy="101" r="5"/>
+    <text class="g-t s m" x="132" y="135">Message Content Intent</text><rect class="g-offsw" x="290" y="124" width="28" height="14" rx="7"/><circle class="g-knob" cx="297" cy="131" r="5"/>
+    <rect class="g-ok" x="246" y="156" width="80" height="18" rx="5"/><text class="g-t w xs" x="256" y="168">Save Changes</text></svg>`,
+  // 3. Reset Token → Copy → paste into Online Eye
+  token: `<svg viewBox="0 0 360 200" class="g-art"><g class="g-win"><rect x="20" y="14" width="214" height="140" rx="12"/></g>
+    <text class="g-t s b" x="36" y="42">Bot</text><text class="g-t xs" x="36" y="64">TOKEN</text>
+    <rect class="g-input" x="36" y="70" width="182" height="20" rx="5"/><text class="g-t s mono" x="44" y="84">••••••••••••••••••••</text>
+    <rect class="g-btn2" x="36" y="100" width="74" height="20" rx="5"/><text class="g-t xs" x="46" y="113.5">Reset Token</text>
+    <g class="g-pulse"><rect class="g-acc" x="118" y="100" width="48" height="20" rx="5"/><text class="g-t w xs" x="131" y="113.5">Copy</text></g>
+    <path class="g-arrow" d="M178 128 C 220 150, 230 160, 248 162"/><path class="g-arrowhead" d="M244 156 L252 162 L243 167"/>
+    <g class="g-win"><rect x="200" y="132" width="146" height="58" rx="10"/></g>
+    <text class="g-t xs" x="212" y="148">Online Eye · Бот Discord</text>
+    <rect class="g-input" x="212" y="154" width="122" height="14" rx="4"/><text class="g-t xs mono" x="218" y="164">MTA2…вставлено</text>
+    <rect class="g-ok" x="276" y="172" width="58" height="12" rx="4"/><text class="g-t w xs" x="283" y="181">Подключить</text>
+    <g class="g-pop"><rect class="g-shield" x="268" y="22" width="70" height="80" rx="10"/><path class="g-lock" d="M290 58 v-8 a13 13 0 0 1 26 0 v8"/><rect class="g-acc" x="284" y="58" width="38" height="28" rx="5"/></g></svg>`,
+  // 4. Invite the bot to a server
+  invite: `<svg viewBox="0 0 360 200" class="g-art">
+    <g class="g-win"><rect x="20" y="40" width="120" height="96" rx="12"/></g>
+    <text class="g-t xs" x="32" y="60">Online Eye</text><rect class="g-line" x="32" y="70" width="80" height="6" rx="3"/><rect class="g-line" x="32" y="81" width="60" height="6" rx="3"/>
+    <g class="g-pulse"><rect class="g-acc" x="32" y="96" width="96" height="22" rx="6"/><text class="g-t w xs" x="40" y="110.5">Пригласить бота</text></g>
+    <path class="g-arrow" d="M144 88 C 168 88, 170 88, 192 88"/><path class="g-arrowhead" d="M187 82 L195 88 L187 94"/>
+    <g class="g-win"><rect x="200" y="14" width="140" height="172" rx="12"/></g>
+    <circle class="g-acc" cx="270" cy="44" r="14"/><text class="g-t xs" x="226" y="76">Добавить на сервер</text>
+    <rect class="g-input" x="214" y="84" width="112" height="22" rx="5"/><circle class="g-srv" cx="226" cy="95" r="6"/><text class="g-t xs" x="238" y="98.5">Мой сервер</text><path class="g-chev" d="M312 92 l4 4 l4 -4"/>
+    <rect class="g-line" x="214" y="116" width="90" height="6" rx="3"/><rect class="g-line" x="214" y="128" width="70" height="6" rx="3"/>
+    <g class="g-pulse"><rect class="g-acc" x="214" y="152" width="112" height="22" rx="6"/><text class="g-t w xs" x="248" y="166.5">Authorize</text></g></svg>`,
+  // 5. Developer Mode → Copy User ID
+  id: `<svg viewBox="0 0 360 200" class="g-art">
+    <g class="g-win"><rect x="20" y="20" width="150" height="160" rx="12"/></g>
+    <text class="g-t xs" x="34" y="42">Настройки → Расширенные</text>
+    <g class="g-pulse"><rect class="g-hl" x="30" y="52" width="130" height="30" rx="7"/></g>
+    <text class="g-t xs" x="38" y="71">Режим разработчика</text><rect class="g-on" x="128" y="60" width="24" height="13" rx="6.5"/><circle class="g-knob" cx="146" cy="66.5" r="4.5"/>
+    <rect class="g-line" x="38" y="98" width="100" height="6" rx="3"/><rect class="g-line" x="38" y="112" width="80" height="6" rx="3"/><rect class="g-line" x="38" y="126" width="110" height="6" rx="3"/>
+    <g class="g-win"><rect x="190" y="20" width="150" height="160" rx="12"/></g>
+    <circle class="g-avatar" cx="216" cy="46" r="13"/><text class="g-t s b" x="236" y="44">Друг</text><text class="g-t xs m" x="236" y="57">@friend</text>
+    <rect class="g-card" x="204" y="72" width="124" height="98" rx="8"/>
+    <text class="g-t xs" x="214" y="90">Профиль</text><text class="g-t xs" x="214" y="108">Упомянуть</text><text class="g-t xs" x="214" y="126">Написать</text>
+    <g class="g-pulse"><rect class="g-acc" x="208" y="136" width="116" height="22" rx="5"/><text class="g-t w xs" x="214" y="150.5">Копировать ID пользователя</text></g>
+    <g transform="translate(304 150)"><path class="g-cursor" d="M0 0 L0 16 L4.5 12 L7.5 19 L10 18 L7 11 L13 11 Z"/></g></svg>`
+};
+
+function openDiscordGuide(start = 0) {
+  const st = S.discState || {};
+  const inv = dcInvite(st);
+  const steps = [
+    { art: 'app', title: 'Создайте приложение',
+      text: `Откройте <b>портал разработчика Discord</b> и войдите своим аккаунтом Discord. Нажмите <b>New Application</b>, введите любое имя — например «Online Eye», — согласитесь с правилами и нажмите <b>Create</b>.`,
+      act: `<button class="btn ghost sm" data-open="${DC_PORTAL}">${ic('i-link')} Открыть портал разработчика</button>`,
+      note: 'Это бесплатно. Портал откроется в браузере — потом возвращайтесь сюда.' },
+    { art: 'intent', title: 'Включите Presence Intent',
+      text: `В меню слева выберите <b>Bot</b>. Пролистайте до раздела <b>Privileged Gateway Intents</b> и включите <b>Presence Intent</b> и <b>Server Members Intent</b>. Нажмите <b>Save Changes</b>.`,
+      note: 'Без Presence Intent Discord не сообщает боту, кто в сети, — это главное, что нужно не забыть.' },
+    { art: 'token', title: 'Скопируйте токен бота',
+      text: `На той же странице <b>Bot</b> нажмите <b>Reset Token</b>, подтвердите и нажмите <b>Copy</b>. Вставьте токен в Online Eye — кнопка ниже.`,
+      act: `<button class="btn primary sm" data-g="bot">${ic('i-key')} ${st.has_token ? 'Бот и токен' : 'Вставить токен'}</button>`,
+      note: 'Токен — это пароль от бота. Online Eye хранит его только на вашем устройстве. Никому его не отправляйте.' },
+    { art: 'invite', title: 'Пригласите бота на сервер',
+      text: `Бот видит статус только тех людей, кто состоит с ним на одном сервере. Нажмите <b>«Пригласить бота»</b>, выберите сервер, где есть нужные люди, и нажмите <b>Authorize</b>.`,
+      act: inv ? `<button class="btn primary sm" data-open="${inv}">${ic('i-plus')} Пригласить бота на сервер</button>`
+        : `<span class="g-wait">${ic('i-alert')} Кнопка появится, когда бот подключится (шаг 3).</span>`,
+      note: 'Пригласить бота может тот, у кого есть право «Управлять сервером». Проще всего — свой сервер, куда вы зовёте друзей, или попросить админа.' },
+    { art: 'id', title: 'Добавьте людей по ID',
+      text: `В Discord откройте <b>Настройки → Расширенные</b> и включите <b>«Режим разработчика»</b>. Затем правой кнопкой по человеку (на телефоне — профиль → <b>⋯</b>) → <b>«Копировать ID пользователя»</b>. В Online Eye нажмите <b>+</b> и вставьте ID.`,
+      act: st.has_token ? `<button class="btn primary sm" data-g="add">${ic('i-plus')} Добавить человека</button>` : '',
+      note: 'Готово! Online Eye ведёт журнал «в сети / неактивен / не беспокоить / не в сети», строит графики и присылает уведомления.' }
+  ];
+  let i = Math.max(0, Math.min(steps.length - 1, start));
+  const m = modal(`<div class="m-head"><h3>${dcIcon('g-head-ic')} Как подключить Discord</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
+    <div class="m-body guide">
+      <div class="g-view"><div class="g-track" id="g-track">${steps.map((s, k) => `<section class="g-step" data-k="${k}">
+        <div class="g-art-wrap">${GUIDE_ART[s.art]}</div>
+        <div class="g-num">Шаг ${k + 1} из ${steps.length}</div>
+        <h4>${s.title}</h4><p>${s.text}</p>
+        ${s.act ? `<div class="g-act">${s.act}</div>` : ''}
+        <p class="note-small">${s.note}</p></section>`).join('')}</div></div>
+      <div class="g-nav"><button class="btn ghost sm" id="g-prev">${ic('i-back')} Назад</button>
+        <div class="g-dots">${steps.map((_, k) => `<button data-k="${k}" aria-label="Шаг ${k + 1}"></button>`).join('')}</div>
+        <button class="btn primary sm" id="g-next">Далее</button></div>
+    </div>`, 'guide-modal');
+  const track = $('#g-track', m.el);
+  const go = k => {
+    i = Math.max(0, Math.min(steps.length - 1, k));
+    track.style.transform = `translateX(${-100 * i}%)`;
+    $$('.g-step', m.el).forEach((s, n) => s.classList.toggle('cur', n === i));
+    $$('.g-dots button', m.el).forEach((d, n) => d.classList.toggle('sel', n === i));
+    $('#g-prev', m.el).style.visibility = i ? 'visible' : 'hidden';
+    $('#g-next', m.el).textContent = i === steps.length - 1 ? 'Готово' : 'Далее';
+  };
+  $('#g-prev', m.el).onclick = () => go(i - 1);
+  $('#g-next', m.el).onclick = () => (i === steps.length - 1 ? m.close() : go(i + 1));
+  $('.g-dots', m.el).onclick = e => { const d = e.target.closest('button'); if (d) go(Number(d.dataset.k)); };
+  m.el.addEventListener('click', e => {
+    const b = e.target.closest('[data-g]');
+    if (!b) return;
+    m.close();
+    if (b.dataset.g === 'bot') openDiscordBot();
+    else if (b.dataset.g === 'add') openAddDiscord();
+  });
+  const onKey = e => {
+    if (e.key === 'ArrowRight') go(i + 1);
+    else if (e.key === 'ArrowLeft') go(i - 1);
+  };
+  document.addEventListener('keydown', onKey);
+  m.onClose(() => document.removeEventListener('keydown', onKey));
+  // Swipe between steps on touch screens.
+  let sx = null, sy = 0;
+  track.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  track.addEventListener('touchend', e => {
+    if (sx == null) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    sx = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(i + (dx < 0 ? 1 : -1));
+  }, { passive: true });
+  requestAnimationFrame(() => { track.style.transition = 'none'; go(i); void track.offsetWidth; track.style.transition = ''; });
 }
 
 function toast(text, kind = '') {
@@ -320,18 +645,24 @@ async function boot() {
     const m = await import('./mock.js');
     invoke = m.invoke; listen = m.listen;
   }
-  await listen('status', e => onStatus(e.payload));
-  await listen('log', e => onLog(e.payload));
+  await listen('status', e => { if (S.msgr === 'telegram') onStatus(e.payload); });
+  await listen('log', e => { if (S.msgr === 'telegram') onLog(e.payload); });
   await listen('net', e => setNet(e.payload.connected, e.payload.flood, e.payload.flood_until));
   await listen('auth', e => applyState(e.payload));
-  await listen('avatar', e => setAvatar(e.payload.id, e.payload.data));
-  await listen('targets', () => { if (S.stage === 'ready') showHome(); });
+  await listen('avatar', e => { if (S.msgr === 'telegram') setAvatar(e.payload.id, e.payload.data); });
+  await listen('targets', () => { if (S.stage === 'ready' && S.msgr === 'telegram') loadTelegram(); });
   await listen('synced', async e => {
+    if (S.msgr !== 'telegram') return;
     const ids = e.payload.ids || [];
     if (S.view === 'person' && ids.includes(S.selected)) {
       try { S.logs.set(S.selected, await invoke('get_log', { id: S.selected })); S.keys = null; renderDetail('full'); } catch { /* ignore */ }
     } else ids.forEach(id => S.logs.delete(id));
   });
+  // Discord live events (only act when the Discord tab is open).
+  await listen('discord_status', e => { if (S.msgr === 'discord') onStatus(e.payload); });
+  await listen('discord_log', e => { if (S.msgr === 'discord') onLog(e.payload); });
+  await listen('discord_targets', () => { if (S.msgr === 'discord' && S.stage === 'ready') showDiscord(); });
+  await listen('discord', e => { S.discState = { ...(S.discState || {}), ...e.payload }; if (S.msgr === 'discord') renderDiscordNet(); });
 
   $('#tb-min').onclick = () => invoke('win_minimize');
   $('#tb-max').onclick = () => invoke('win_maximize');
@@ -340,6 +671,7 @@ async function boot() {
   $('#btn-add').onclick = openAdd;
   $('#btn-settings').onclick = openSettings;
   $('#btn-archive').onclick = openArchive;
+  $('#net').onclick = () => { if (S.msgr === 'discord') openDiscordBot(); };
   $('#guest-login').onclick = guestLogin;
   $('#list').addEventListener('click', e => {
     const it = e.target.closest('.t-item');
@@ -504,19 +836,28 @@ function guestLogin() { renderAuth(S.hasApi ? 'phone' : 'api'); }
 async function showHome() {
   S.stage = 'ready';
   showScreen('home');
-  if (S.guest) S.msgr = 'telegram';
+  if (msgrOf(S.msgr)[0] !== S.msgr) S.msgr = 'telegram';
   renderSwitch();
-  document.body.classList.toggle('other-msgr', S.msgr !== 'telegram');
+  document.body.classList.toggle('other-msgr', isInfoMsgr(S.msgr));
   applyMsgrTheme(S.msgr);
+  $('#btn-archive').style.display = S.msgr === 'telegram' && !S.guest ? '' : 'none';
+  if (S.msgr === 'discord') return showDiscord();
+  if (S.msgr !== 'telegram') return renderOtherMsgr(S.msgr);
+  return loadTelegram();
+}
+
+/** Telegram people list + detail (also used when switching back to Telegram). */
+async function loadTelegram() {
   $('#guest-banner').hidden = !S.guest;
-  $('#net').style.display = S.guest || S.msgr !== 'telegram' ? 'none' : '';
-  $('#btn-archive').style.display = S.guest ? 'none' : '';
+  $('#net').style.display = S.guest ? 'none' : '';
+  $('#net').classList.remove('bad');
+  renderNet();
   let list = [];
   try { list = await invoke('list_targets'); } catch (e) { toast(errText(e), 'err'); }
+  if (S.msgr !== 'telegram') return;
   S.targets.clear(); S.order = []; S.logs.clear();
   for (const t of list) { S.targets.set(t.id, t); S.order.push(t.id); }
   if (S.selected && !S.targets.has(S.selected) && !S.archive.has(S.selected)) S.selected = null;
-  if (S.msgr !== 'telegram') { renderOtherMsgr(S.msgr); return; }
   renderList(true);
   if (S.view === 'archive' && !S.guest) openArchive();
   else if (!S.selected && S.order.length && !isNarrow()) select(S.order[0]);
@@ -535,7 +876,7 @@ const fmtLeft = s => (s < 60 ? `${s} с` : `${Math.floor(s / 60)}:${pad(s % 60)}
 /** Connection line; while Telegram asks for a pause it counts down and then disappears. */
 function renderNet() {
   const n = $('#net');
-  if (!n) return;
+  if (!n || S.msgr !== 'telegram') return;
   const left = Math.ceil((floodUntil - Date.now()) / 1000);
   const flooding = floodUntil > 0 && left > 0;
   if (!flooding) floodUntil = 0;
@@ -546,8 +887,15 @@ function renderNet() {
 }
 
 const kind = t => t?.status?.kind || 'unknown';
+const DISCORD_FINE = { online: 'в сети', idle: 'неактивен', dnd: 'не беспокоить' };
 function subHtml(t, tracked = true) {
   const st = t.status || {};
+  // Discord statuses carry a fine state in `d` and have no "last seen" time.
+  if (st.d !== undefined) {
+    if (st.kind === 'online') return DISCORD_FINE[st.d] || 'в сети';
+    if (st.kind === 'offline') return t.reg ? esc('был(а) ' + fmtAgo(t.reg)) : 'не в сети';
+    return S.discState?.state === 'ok' ? 'нет общего сервера с ботом' : 'ждём подключения…';
+  }
   switch (st.kind) {
     case 'online': return 'в сети';
     case 'offline': return esc('был(а) ' + fmtAgo(st.last_seen));
@@ -560,7 +908,9 @@ function avaHtml(t) {
   const img = t.avatar && /^data:image\//.test(t.avatar) ? `<img src="${t.avatar}" alt="">` : esc(initials(t.name));
   return `<div class="ava" style="--h:${hue(t.id)}">${img}<span class="dot"></span></div>`;
 }
-const itemCls = t => (kind(t) === 'online' ? 'online' : kind(t) === 'hidden' || kind(t) === 'guest' ? 'hidden-st' : '');
+// Discord "idle"/"dnd" are online too, but get their own dot colour.
+const fineCls = t => (kind(t) === 'online' && (t.status?.d === 'idle' || t.status?.d === 'dnd') ? ' st-' + t.status.d : '');
+const itemCls = t => (kind(t) === 'online' ? 'online' + fineCls(t) : kind(t) === 'hidden' || kind(t) === 'guest' ? 'hidden-st' : '');
 function itemHtml(t, i, anim) {
   return `<button class="t-item ${itemCls(t)} ${S.view === 'person' && S.selected === t.id ? 'sel' : ''}" data-id="${t.id}" style="--i:${i}${anim ? '' : ';animation:none'}">
     ${avaHtml(t)}<div class="t-meta"><div class="t-name">${esc(t.name)}</div><div class="t-sub">${subHtml(t)}</div></div></button>`;
@@ -569,7 +919,9 @@ function renderList(stagger, freshId) {
   const el = $('#list');
   $('#count').textContent = S.order.length ? ` ${S.order.length}` : '';
   if (!S.order.length) {
-    el.innerHTML = `<div class="empty-list"><svg><use href="#mask"/></svg><div>Пока никого нет.<br>Нажмите <b>+</b>, чтобы найти человека${S.guest ? ' по юзернейму' : ''}.</div></div>`;
+    el.innerHTML = S.msgr === 'discord'
+      ? `<div class="empty-list">${dcIcon()}<div>${S.discState?.has_token ? 'Пока никого нет.<br>Нажмите <b>+</b> и вставьте ID пользователя Discord.' : 'Подключите своего бота,<br>чтобы наблюдать в Discord.'}</div></div>`
+      : `<div class="empty-list"><svg><use href="#mask"/></svg><div>Пока никого нет.<br>Нажмите <b>+</b>, чтобы найти человека${S.guest ? ' по юзернейму' : ''}.</div></div>`;
     return;
   }
   el.innerHTML = S.order.map((id, i) => itemHtml(S.targets.get(id), stagger ? i : 0, stagger || id === freshId)).join('');
@@ -578,6 +930,8 @@ function updateItem(t, flash) {
   const el = $(`.t-item[data-id="${t.id}"]`);
   if (!el) return;
   el.classList.toggle('online', kind(t) === 'online');
+  el.classList.toggle('st-idle', fineCls(t) === ' st-idle');
+  el.classList.toggle('st-dnd', fineCls(t) === ' st-dnd');
   el.classList.toggle('hidden-st', kind(t) === 'hidden' || kind(t) === 'guest');
   $('.t-sub', el).innerHTML = subHtml(t);
   if (flash) {
@@ -612,6 +966,7 @@ function slideOut() {
 function personOf(id) {
   const t = S.targets.get(id);
   if (t) return t;
+  if (S.msgr !== 'telegram') return null;
   const a = S.archive.get(id);
   return a ? { ...a, archived: true, status: { kind: 'unknown' } } : null;
 }
@@ -628,7 +983,7 @@ async function select(id, tab = 'day') {
   slideIn();
   const p = personOf(id);
   if (!p.guest && !S.logs.has(id)) {
-    try { S.logs.set(id, await invoke('get_log', { id })); }
+    try { S.logs.set(id, await invoke(S.msgr === 'discord' ? 'discord_log' : 'get_log', { id })); }
     catch (e) { S.logs.set(id, []); toast(errText(e), 'err'); }
   }
   if (S.selected === id && S.view === 'person') renderDetail('full');
@@ -727,15 +1082,26 @@ function statusBlock(p) {
     return `<div class="st-hidden" title="Человек скрыл время захода в Telegram"><s>${HIDDEN_TG[st.hidden] || 'скрыто'}</s>
       <span>${p.reg ? 'Зафиксировано: ' + esc(fmtAgo(p.reg)) : 'Пока ни разу не зафиксирован(а) в сети'}</span></div>`;
   }
+  if (st.d !== undefined && st.kind !== 'online') {
+    const main = st.kind === 'offline' ? 'не в сети' : S.discState?.state === 'ok' ? 'нет общего сервера с ботом' : 'ждём подключения бота';
+    return `<div class="status-pill"><i></i><span>${main}${p.reg ? ' · в последний раз ' + esc(fmtAgo(p.reg)) : ''}</span></div>`;
+  }
   let txt = st.kind === 'guest' ? 'статус доступен после входа' : subHtml(p);
-  if (st.kind === 'online' && st.since) txt = `в сети · ${fmtDur(Date.now() - st.since, false)}`;
-  return `<div class="status-pill ${st.kind === 'online' ? 'on' : ''}"><i></i><span>${txt}</span></div>`;
+  if (st.kind === 'online' && st.since) {
+    txt = (st.d && DISCORD_FINE[st.d] ? DISCORD_FINE[st.d] : 'в сети') + ` · ${fmtDur(Date.now() - st.since, false)}`;
+  }
+  return `<div class="status-pill ${st.kind === 'online' ? 'on' + fineCls(p) : ''}"><i></i><span>${txt}</span></div>`;
 }
 
 function renderDetail(mode) {
   const el = $('#detail');
   if (S.view === 'archive') return;
   const p = personOf(S.selected);
+  if (!p && S.msgr === 'discord') {
+    el.innerHTML = discordWelcomeHtml();
+    bindDiscordWelcome(el);
+    return;
+  }
   if (!p) {
     el.innerHTML = welcomeHtml();
     const b = $('#w-add', el); if (b) b.onclick = openAdd;
@@ -749,7 +1115,7 @@ function renderDetail(mode) {
         <button class="icon-btn back-btn" id="d-back">${ic('i-back')}</button>
         ${avaHtml(p)}
         <div class="d-title"><h2>${esc(p.name)}${p.archived ? '<span class="badge">архив</span>' : ''}${p.guest ? '<span class="badge">гость</span>' : ''}</h2>
-          <div class="uname">${p.username ? '@' + esc(p.username) : p.guest ? '' : 'ID ' + p.id}</div>
+          <div class="uname">${p.username ? '@' + esc(p.username) : p.guest ? '' : 'ID ' + esc(String(p.did || p.id))}</div>
           <div id="d-status"></div></div>
         <div class="d-actions">
           ${!p.archived && !p.guest ? `<button class="icon-btn" id="d-bell"></button>` : ''}
@@ -773,6 +1139,8 @@ function updateHead(p) {
   const h = $('#d-head');
   if (!h) return;
   h.classList.toggle('online', kind(p) === 'online');
+  h.classList.toggle('st-idle', fineCls(p) === ' st-idle');
+  h.classList.toggle('st-dnd', fineCls(p) === ' st-dnd');
   h.classList.toggle('hidden-st', kind(p) === 'hidden');
   $('#d-status').innerHTML = statusBlock(p);
 }
@@ -789,13 +1157,24 @@ function bindHead(p) {
     if (S.tab === 'history') renderHistory('full'); else renderDay('full');
   };
   const bell = $('#d-bell');
-  if (bell) { refreshBell(p); bell.onclick = () => openAlerts(p); }
+  if (bell) {
+    refreshBell(p);
+    bell.onclick = () => {
+      if (S.msgr !== 'discord') return openAlerts(p);
+      const on = p.notify === false; // toggle
+      invoke('discord_set_notify', { id: p.id, on })
+        .then(() => { p.notify = on; refreshBell(p); toast(on ? `Уведомлять, когда ${p.name} в сети` : 'Уведомления выключены', 'ok'); })
+        .catch(e => toast(errText(e), 'err'));
+    };
+  }
   const rm = $('#d-remove');
   if (rm) rm.onclick = async () => {
-    const txt = p.guest ? `${p.name} будет убран(а) из списка.` : `${p.name} будет убран(а) из списка. Журнал останется в разделе «Журналы», пока вы его не очистите.`;
+    const txt = S.msgr === 'discord' ? `${p.name} будет убран(а) из списка Discord. Журнал удалится.`
+      : p.guest ? `${p.name} будет убран(а) из списка.`
+      : `${p.name} будет убран(а) из списка. Журнал останется в разделе «Журналы», пока вы его не очистите.`;
     if (!(await confirmDlg('Перестать наблюдать?', txt, 'Убрать'))) return;
     try {
-      await invoke('remove_target', { id: p.id });
+      await invoke(S.msgr === 'discord' ? 'discord_remove' : 'remove_target', { id: p.id });
       S.targets.delete(p.id); S.order = S.order.filter(x => x !== p.id); S.logs.delete(p.id);
       S.selected = null;
       slideOut();
@@ -807,8 +1186,9 @@ function bindHead(p) {
   if (cl) cl.onclick = async () => {
     if (!(await confirmDlg('Очистить журнал?', `Вся история для ${p.name} будет удалена без возможности восстановления.`, 'Очистить'))) return;
     try {
-      await invoke('clear_log', { id: p.id });
-      S.logs.set(p.id, p.archived ? [] : await invoke('get_log', { id: p.id }));
+      const dc = S.msgr === 'discord';
+      await invoke(dc ? 'discord_clear_log' : 'clear_log', { id: p.id });
+      S.logs.set(p.id, p.archived ? [] : await invoke(dc ? 'discord_log' : 'get_log', { id: p.id }));
       if (p.archived) { S.archive.delete(p.id); S.selected = null; openArchive(); }
       else renderDetail('full');
       toast('Журнал очищен', 'ok');
@@ -1301,6 +1681,7 @@ function onAdded(t, open) {
 }
 
 function openAdd() {
+  if (S.msgr === 'discord') return openAddDiscord();
   const guest = S.guest;
   const m = modal(`<div class="m-head"><h3>Найти человека</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
     <div class="m-body">
@@ -1662,6 +2043,10 @@ function openSettings() {
           <button class="btn ghost" id="s-test">${ic('i-bell')} Проверить</button>
         </div>
         <input type="file" id="s-file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac" hidden>`}
+      ${`<div class="sec">Discord</div>
+        <div class="toggle-row"><div>Бот Discord<small id="s-dc-st">${esc(S.discState?.has_token ? (S.discState.state === 'ok' ? `подключён · ${S.discState.me || 'бот'} · серверов: ${S.discState.guilds || 0}` : DC_STATES[S.discState.state] || '') : 'не подключён — нужен свой бот')}</small></div>
+          <button class="btn ghost sm" id="s-dc">${ic('i-key')} Настроить</button></div>
+        <button class="link-btn" id="s-dc-guide">${ic('i-book')} Как создать бота — инструкция с картинками</button>`}
       ${guest ? '' : `<div class="sec">Связь устройств · запись 24/7</div>
         <p class="note-small" style="margin:0 0 8px">Свяжите телефон и компьютер: устройство, которое всегда включено, работает как сервер, а остальные забирают с него журнал и список людей — даже за время, когда были выключены. Бесплатно, через Tailscale.</p>
         <details class="howto"><summary>${ic('i-chev')} Как связать через Tailscale — 2 минуты</summary>
@@ -1750,6 +2135,16 @@ function openSettings() {
   if (file) file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) openTrimmer(f, drawSounds); };
   const test = $('#s-test', m.el);
   if (test) test.onclick = () => invoke('test_notification', { target: null }).catch(e => toast(errText(e), 'err'));
+  const dcb = $('#s-dc', m.el);
+  if (dcb) dcb.onclick = () => { m.close(); openDiscordBot(); };
+  const dcg = $('#s-dc-guide', m.el);
+  if (dcg) dcg.onclick = () => { m.close(); openDiscordGuide(0); };
+  // Fresh bot state for the line above (Settings may open from the Telegram tab).
+  if (dcb) invoke('discord_status').then(st => {
+    S.discState = st;
+    const el = $('#s-dc-st', m.el);
+    if (el) el.textContent = st.has_token ? (st.state === 'ok' ? `подключён · ${st.me || 'бот'} · серверов: ${st.guilds || 0}` : DC_STATES[st.state] || '') : 'не подключён — нужен свой бот';
+  }).catch(() => {});
   const full = $('#s-full', m.el);
   if (full) full.onclick = async () => { await toggleFull(); full.innerHTML = `${ic('i-full')} ${S.full ? 'Выйти' : 'Включить'}`; };
   const folder = $('#s-folder', m.el);

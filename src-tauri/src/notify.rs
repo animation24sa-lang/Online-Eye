@@ -36,6 +36,14 @@ pub fn online(app: &AppHandle, t: &Target) {
     show(app, &title, &body, sound_bytes(app, Some(t)));
 }
 
+/// A notification with the common sound/volume (used by Discord come-online).
+pub fn generic(app: &AppHandle, title: &str, body: &str) {
+    if !core(app).cfg.lock().unwrap().settings.notify {
+        return;
+    }
+    show(app, title, body, sound_bytes(app, None));
+}
+
 /// Test notification, either with the common settings or with one person's.
 pub fn test(app: &AppHandle, target: Option<i64>) {
     let t = target.and_then(|id| core(app).targets.lock().unwrap().iter().find(|t| t.id == id).cloned());

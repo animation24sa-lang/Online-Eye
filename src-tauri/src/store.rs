@@ -72,6 +72,8 @@ pub struct Config {
     pub settings: Settings,
     pub me: Option<Me>,
     pub guest: bool,
+    /// Discord bot token (for watching Discord presence).
+    pub discord_token: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

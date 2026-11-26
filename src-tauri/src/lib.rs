@@ -1,6 +1,7 @@
 ﻿#[cfg(target_os = "android")]
 mod android;
 mod api;
+mod discord;
 mod guest;
 mod host;
 mod notify;
@@ -56,6 +57,8 @@ pub struct Core {
     pub host_err: Mutex<Option<String>>,
     /// People from other devices that could not be validated (not retried this run).
     pub sync_skip: Mutex<std::collections::HashSet<i64>>,
+    /// Discord presence tracking (independent of the Telegram account).
+    pub discord: Arc<discord::Discord>,
 }
 
 #[derive(Default, Clone, Serialize)]
@@ -792,6 +795,78 @@ async fn send_to_saved(app: AppHandle, text: String) -> Result<(), String> {
     guarded(async move { host::send_to_saved(&app2, text).await }).await
 }
 
+/* ---------------- Discord ---------------- */
+
+#[tauri::command]
+fn discord_status(app: AppHandle) -> serde_json::Value {
+    discord::status(&core(&app).discord)
+}
+
+#[tauri::command]
+fn discord_list(app: AppHandle) -> serde_json::Value {
+    discord::list(&core(&app).discord)
+}
+
+#[tauri::command]
+async fn discord_check(token: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || discord::check_token(token.trim()))
+        .await
+        .map_err(|_| "Внутренняя ошибка".to_string())?
+}
+
+/// Saves the bot token (or clears it with an empty string) and (re)starts tracking.
+#[tauri::command]
+async fn discord_set_token(app: AppHandle, token: String) -> Result<serde_json::Value, String> {
+    let token = token.trim().to_string();
+    if !token.is_empty() {
+        let t = token.clone();
+        tauri::async_runtime::spawn_blocking(move || discord::check_token(&t))
+            .await
+            .map_err(|_| "Внутренняя ошибка".to_string())??;
+    }
+    let core = core(&app);
+    core.cfg.lock().unwrap().discord_token = token;
+    core.save_cfg()?;
+    core.discord.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // stop the old loop
+    discord::start(&app);
+    Ok(discord::status(&core.discord))
+}
+
+/// Reconnects with the saved token (e.g. after the Presence Intent was enabled).
+#[tauri::command]
+fn discord_reconnect(app: AppHandle) -> serde_json::Value {
+    discord::start(&app);
+    discord::status(&core(&app).discord)
+}
+
+#[tauri::command]
+async fn discord_add(app: AppHandle, query: String) -> Result<serde_json::Value, String> {
+    let d = core(&app).discord.clone();
+    tauri::async_runtime::spawn_blocking(move || discord::add(&d, &query))
+        .await
+        .map_err(|_| "Внутренняя ошибка".to_string())?
+}
+
+#[tauri::command]
+fn discord_remove(app: AppHandle, id: i64) {
+    discord::remove(&core(&app).discord, id);
+}
+
+#[tauri::command]
+fn discord_log(app: AppHandle, id: i64) -> Vec<Event> {
+    discord::read_log(&core(&app).discord, id)
+}
+
+#[tauri::command]
+fn discord_clear_log(app: AppHandle, id: i64) {
+    discord::clear_log(&core(&app).discord, id);
+}
+
+#[tauri::command]
+fn discord_set_notify(app: AppHandle, id: i64, on: bool) {
+    discord::set_notify(&core(&app).discord, id, on);
+}
+
 #[tauri::command]
 async fn server_check(url: String, token: String) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || sync::check(&url, &token))
@@ -1008,6 +1083,7 @@ pub fn refresh_tray(app: &AppHandle) {
                 .iter()
                 .filter(|t| matches!(live.get(&t.id).map(|s| s.live), Some(tracker::Live::Online { .. })))
                 .map(|t| t.name.clone())
+                .chain(discord::online_names(&core.discord))
                 .collect()
         };
         if let Some(tray) = app.tray_by_id("main") {
@@ -1056,6 +1132,7 @@ pub fn run() {
                 cfg.me = None;
             }
             let minimized = std::env::args().any(|a| a == "--minimized") && !cfg!(mobile);
+            let discord = discord::Discord::new(app.handle(), &dir);
             let core = Arc::new(Core {
                 dir,
                 mobile: cfg!(mobile),
@@ -1077,6 +1154,7 @@ pub fn run() {
                 host: Mutex::new(None),
                 host_err: Mutex::new(None),
                 sync_skip: Mutex::new(Default::default()),
+                discord,
             });
             app.manage(core.clone());
 
@@ -1114,6 +1192,7 @@ pub fn run() {
             }
             sync::start(app.handle());
             host::apply(app.handle());
+            discord::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1167,6 +1246,16 @@ pub fn run() {
             server_check,
             server_sync,
             server_status,
+            discord_status,
+            discord_list,
+            discord_reconnect,
+            discord_check,
+            discord_set_token,
+            discord_add,
+            discord_remove,
+            discord_log,
+            discord_clear_log,
+            discord_set_notify,
             host_info,
             host_new_token,
             send_to_saved,
