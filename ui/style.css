@@ -820,17 +820,8 @@ body.mobile #tb-full, body.mobile #tb-max { display: none; }
 .msgr-row .m-theme svg { width: 16px; height: 16px; }
 .msgr-row .m-theme:hover { opacity: 1; }
 .msgr-row .m-theme svg { fill: currentColor; stroke: none; }
-/* non-Telegram messenger selected: adding people / archive are Telegram-only for now */
-body.other-msgr #btn-add, body.other-msgr #btn-archive { display: none !important; }
-.msgr-panel { max-width: 440px; margin: 10px auto 0; text-align: left; }
-.msgr-panel .confirm-text { margin: 0 0 10px; }
 .welcome .big[style*="color"] { opacity: .9; }
-.msgr-empty { background: none; border: 0; cursor: pointer; width: 100%; }
-.msgr-empty:hover .link { text-decoration: underline; }
-.msgr-back { position: absolute; left: 12px; top: 12px; }
 .welcome { position: relative; }
-.msgr-empty .link { display: none; }
-@media (max-width: 720px) { .msgr-empty .link { display: inline; } }
 
 /* ---------- Discord ---------- */
 .dc-hero { max-width: 460px; margin: 0 auto; }
@@ -891,10 +882,6 @@ body.other-msgr #btn-add, body.other-msgr #btn-archive { display: none !importan
 .net.bad i { background: var(--danger); animation: none; }
 body.msgr-discord .net { cursor: pointer; }
 body.msgr-discord .net:hover span { text-decoration: underline; }
-.why-list { display: grid; gap: 10px; margin-top: 6px; }
-.why-list > div { padding: 12px 14px; border-radius: 14px; background: var(--surface2); border: 1px solid var(--border); }
-.why-list b { display: block; color: var(--text); margin-bottom: 4px; }
-.why-list span { color: var(--muted); font-size: 13px; line-height: 1.5; }
 
 /* ---------- illustrated guide (carousel) ---------- */
 .modal.guide-modal { max-width: 560px; }
@@ -975,3 +962,15 @@ body.msgr-discord .net:hover span { text-decoration: underline; }
 .status-pill.on.st-dnd { background: rgba(242, 63, 67, .13); color: #f23f43; }
 .t-item.st-idle .t-sub { color: #f0b232; }
 .t-item.st-dnd .t-sub { color: #f23f43; }
+
+/* Why a hidden-status person has no visits */
+.hid-note {
+  display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; padding: 14px 16px; border-radius: 16px;
+  background: var(--surface2); border: 1px solid var(--border); animation: fadeIn .3s;
+}
+.hid-note > .ic { color: var(--muted); margin-top: 2px; }
+.hid-note b { display: block; margin-bottom: 4px; font-weight: 600; }
+.hid-note span { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.hid-note i { font-style: normal; color: var(--text); }
+.hid-note.warn { background: rgba(245, 165, 36, .08); border-color: rgba(245, 165, 36, .3); }
+.hid-note.warn > .ic { color: #f5a524; }

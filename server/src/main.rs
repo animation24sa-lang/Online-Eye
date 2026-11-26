@@ -206,59 +206,123 @@ fn me_of(u: &tl::enums::User) -> Me {
     }
 }
 
+/// Console language: Russian when OE_LANG / LC_ALL / LANG start with "ru", English otherwise.
+fn ru() -> bool {
+    static RU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RU.get_or_init(|| {
+        ["OE_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+            .is_some_and(|v| v.to_lowercase().starts_with("ru"))
+    })
+}
+
+/// Picks the Russian or English text.
+macro_rules! tr {
+    ($ru:expr, $en:expr) => {
+        if ru() {
+            $ru
+        } else {
+            $en
+        }
+    };
+}
+
 fn err_text(e: &InvocationError) -> String {
     match e {
-        InvocationError::Rpc(r) if r.code == 420 => format!("Telegram просит подождать {} с", r.value.unwrap_or(0)),
-        InvocationError::Rpc(r) => format!("Ошибка Telegram: {}", r.name),
-        _ => "Нет соединения с Telegram".into(),
+        InvocationError::Rpc(r) if r.code == 420 => {
+            let s = r.value.unwrap_or(0);
+            tr!(format!("Telegram просит подождать {s} с"), format!("Telegram asks to wait {s} s"))
+        }
+        InvocationError::Rpc(r) => tr!(format!("Ошибка Telegram: {}", r.name), format!("Telegram error: {}", r.name)),
+        _ => tr!("Нет соединения с Telegram", "No connection to Telegram").into(),
     }
 }
 
 /* ---------------- login ---------------- */
 
-async fn login(dir: PathBuf) -> Result<(), String> {
+async fn login(dir: PathBuf, then_run: bool) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut cfg = load_cfg(&dir);
-    println!("Online Eye Server {VERSION} — вход в Telegram\n");
+    println!("Online Eye Server {VERSION} — {}\n", tr!("вход в Telegram", "Telegram sign-in"));
     if cfg.api_id == 0 {
-        println!("Нужен API-ключ: https://my.telegram.org/apps → API development tools.");
-        cfg.api_id = prompt("API ID: ").parse().map_err(|_| "API ID — это число")?;
+        println!(
+            "{}",
+            tr!(
+                "Нужен API-ключ: https://my.telegram.org/apps → API development tools.",
+                "An API key is needed: https://my.telegram.org/apps → API development tools."
+            )
+        );
+        cfg.api_id = prompt("API ID: ").parse().map_err(|_| tr!("API ID — это число", "API ID is a number"))?;
     }
     if cfg.api_hash.len() != 32 {
         cfg.api_hash = prompt("API Hash: ");
         if cfg.api_hash.len() != 32 {
-            return Err("API Hash — 32 символа".into());
+            return Err(tr!("API Hash — 32 символа", "API Hash is 32 characters").into());
         }
     }
     save_cfg(&dir, &cfg)?;
     let (client, _updates) = connect(&dir, cfg.api_id);
     if client.is_authorized().await.map_err(|e| err_text(&e))? {
         let me = get_me(&client).await?;
-        println!("Вход уже выполнен: {}", me.name);
+        println!("{} {}", tr!("Вход уже выполнен:", "Already signed in:"), me.name);
         cfg.me = Some(me);
         save_cfg(&dir, &cfg)?;
         return Ok(());
     }
-    let phone: String = prompt("Номер телефона (+7...): ").chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
+    let phone: String = prompt(tr!("Номер телефона (+7...): ", "Phone number (+1...): "))
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '+')
+        .collect();
     let token = client.request_login_code(&phone, &cfg.api_hash).await.map_err(|e| err_text(&e))?;
-    let code = prompt("Код из Telegram: ");
+    let code = prompt(tr!("Код из Telegram: ", "Code from Telegram: "));
     let user = match client.sign_in(&token, &code).await {
         Ok(u) => u,
         Err(SignInError::PasswordRequired(pt)) => {
-            let hint = pt.hint().map(|h| format!(" (подсказка: {h})")).unwrap_or_default();
-            let pw = rpassword::prompt_password(format!("Облачный пароль{hint}: ")).map_err(|e| e.to_string())?;
+            let hint = pt.hint().map(|h| format!(" ({} {h})", tr!("подсказка:", "hint:"))).unwrap_or_default();
+            let pw = rpassword::prompt_password(format!("{}{hint}: ", tr!("Облачный пароль", "Cloud password")))
+                .map_err(|e| e.to_string())?;
             client.check_password(pt, pw.trim()).await.map_err(|e| e.to_string())?
         }
-        Err(SignInError::InvalidCode) => return Err("Неверный код".into()),
+        Err(SignInError::InvalidCode) => return Err(tr!("Неверный код", "Wrong code").into()),
         Err(e) => return Err(e.to_string()),
     };
     let me = me_of(&user.raw);
-    println!("\nГотово! Аккаунт: {}", me.name);
+    println!("\n{} {}", tr!("Готово! Аккаунт:", "Done! Account:"), me.name);
     cfg.me = Some(me);
     save_cfg(&dir, &cfg)?;
-    println!("Запустите сервер:   online-eye-server run");
-    println!("Токен для приложения: {}", cfg.token);
+    if !then_run {
+        println!("{}   online-eye-server run", tr!("Запустите сервер:", "Start the server:"));
+        println!("{} {}", tr!("Токен для приложения:", "Token for the app:"), cfg.token);
+    }
     Ok(())
+}
+
+fn needs_login(cfg: &Cfg, dir: &Path) -> bool {
+    cfg.api_id == 0 || cfg.api_hash.len() != 32 || !dir.join("session.json").exists()
+}
+
+/// Ready-to-paste connection codes ("http://IP:PORT#TOKEN") for every network address.
+fn connect_codes(port: u16, token: &str) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    for a in if_addrs::get_if_addrs().unwrap_or_default() {
+        let std::net::IpAddr::V4(ip) = a.ip() else { continue };
+        if ip.is_loopback() || ip.is_link_local() {
+            continue;
+        }
+        let o = ip.octets();
+        let kind = if o[0] == 100 && (64..128).contains(&o[1]) {
+            "Tailscale"
+        } else if ip.is_private() {
+            tr!("локальная сеть", "local network")
+        } else {
+            tr!("интернет", "internet")
+        };
+        out.push((format!("http://{ip}:{port}#{token}"), kind));
+    }
+    // Tailscale first: it works from anywhere.
+    out.sort_by_key(|(_, k)| if *k == "Tailscale" { 0 } else { 1 });
+    out
 }
 
 async fn get_me(client: &Client) -> Result<Me, String> {
@@ -279,6 +343,8 @@ struct Srv {
     hb: Option<i64>,
     wake: Notify,
     telegram: Mutex<&'static str>,
+    /// Current adaptive polling interval (ms).
+    pace_ms: Mutex<u64>,
 }
 
 impl Srv {
@@ -327,10 +393,10 @@ fn observe(srv: &Srv, id: i64, status: Option<&tl::enums::UserStatus>, now: i64)
     let name = srv.targets.lock().unwrap().iter().find(|t| t.id == id).map(|t| t.name.clone()).unwrap_or_default();
     for e in &events {
         let what = match e.k.as_str() {
-            "on" => "в сети",
-            "off" => "вышел(ла)",
-            "seen" => "заходил(а) ненадолго",
-            _ => "скрыл(а) статус",
+            "on" => tr!("в сети", "online"),
+            "off" => tr!("вышел(ла)", "went offline"),
+            "seen" => tr!("заходил(а) ненадолго", "was online briefly"),
+            _ => tr!("скрыл(а) статус", "hid their status"),
         };
         println!("[{}] {name}: {what}", clock());
     }
@@ -362,7 +428,8 @@ async fn track_loop(srv: Arc<Srv>) {
     let mut need_state = true;
     let mut last_state = Instant::now();
     let mut last_alive: Option<Instant> = None;
-    let mut boost_ms: u64 = 0;
+    // Starts at the configured interval, then adapts to what Telegram tolerates.
+    let mut pace = tracker::Pace::new(srv.cfg.lock().unwrap().interval_ms, 1_000);
     loop {
         let Some(client) = srv.client() else { return };
         let mut ok = true;
@@ -375,7 +442,14 @@ async fn track_loop(srv: Arc<Srv>) {
                 }
                 Err(InvocationError::Rpc(r)) if r.code == 401 => {
                     *srv.telegram.lock().unwrap() = "session_ended";
-                    eprintln!("[{}] Сессия Telegram завершена — выполните `online-eye-server login` заново", clock());
+                    eprintln!(
+                        "[{}] {}",
+                        clock(),
+                        tr!(
+                            "Сессия Telegram завершена — выполните `online-eye-server login` заново",
+                            "The Telegram session has ended — run `online-eye-server login` again"
+                        )
+                    );
                     return;
                 }
                 Err(InvocationError::Rpc(r)) if r.code == 420 => pause = Some(Duration::from_secs(r.value.unwrap_or(5) as u64 + 1)),
@@ -417,11 +491,13 @@ async fn track_loop(srv: Arc<Srv>) {
             }
         }
         *srv.telegram.lock().unwrap() = if ok { "ok" } else { "offline" };
-        if pause.is_some() {
-            boost_ms = (boost_ms * 2).clamp(1000, 30_000);
-        } else if ok {
-            boost_ms = boost_ms.saturating_sub(100);
+        if let Some(d) = pause {
+            pace.flood(d.as_secs());
+        } else if ok && !srv.targets.lock().unwrap().is_empty() {
+            // Only real polls count as "calm".
+            pace.ok();
         }
+        *srv.pace_ms.lock().unwrap() = pace.ms();
         if last_alive.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
             last_alive = Some(Instant::now());
             srv.acc.write_alive(now_ms());
@@ -429,7 +505,7 @@ async fn track_loop(srv: Arc<Srv>) {
         match pause {
             Some(d) => tokio::time::sleep(d).await,
             None => {
-                let wait = Duration::from_millis(srv.cfg.lock().unwrap().interval_ms + boost_ms);
+                let wait = Duration::from_millis(pace.ms());
                 tokio::select! {
                     _ = tokio::time::sleep(wait) => {}
                     _ = srv.wake.notified() => {}
@@ -536,7 +612,7 @@ impl api::Host for SrvHost {
             "telegram": *self.srv.telegram.lock().unwrap(),
             "me": c.me,
             "targets": self.srv.targets.lock().unwrap().len(),
-            "interval_ms": c.interval_ms,
+            "interval_ms": *self.srv.pace_ms.lock().unwrap(),
             "now": now_ms(),
         })
     }
@@ -582,9 +658,19 @@ impl api::Host for SrvHost {
 }
 
 async fn run(dir: PathBuf, rt: tokio::runtime::Handle) -> Result<(), String> {
+    use std::io::IsTerminal;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let cfg = load_cfg(&dir);
+    let mut cfg = load_cfg(&dir);
     save_cfg(&dir, &cfg)?;
+    if needs_login(&cfg, &dir) && std::io::stdin().is_terminal() {
+        println!(
+            "{}\n",
+            tr!("Первый запуск — войдём в Telegram прямо сейчас (один раз).", "First launch — let's sign in to Telegram now (once).")
+        );
+        login(dir.clone(), true).await?;
+        cfg = load_cfg(&dir);
+        println!();
+    }
     let acc = AccountDir(dir.clone());
     let targets = acc.load_targets();
     let mut live = HashMap::new();
@@ -601,16 +687,36 @@ async fn run(dir: PathBuf, rt: tokio::runtime::Handle) -> Result<(), String> {
         live: Mutex::new(live),
         wake: Notify::new(),
         telegram: Mutex::new("not_logged_in"),
+        pace_ms: Mutex::new(cfg.interval_ms),
     });
 
     let _server = api::start(cfg.port, Arc::new(SrvHost { srv: srv.clone(), rt }))?;
-    println!("Online Eye Server {VERSION}");
-    println!("  API:    http://0.0.0.0:{}  (в приложении укажите адрес этой машины)", cfg.port);
-    println!("  Токен:  {}", cfg.token);
-    println!("  Данные: {}", dir.display());
+    println!(
+        "Online Eye Server {VERSION} {}\n",
+        tr!("работает. Не закрывайте это окно.", "is running. Keep this window open.")
+    );
+    println!(
+        "{}",
+        tr!(
+            "Код подключения — вставьте его в приложении: Настройки → Связь устройств → «Код подключения»:",
+            "Connection code — paste it in the app: Settings → Связь устройств (device linking) → «Код подключения»:"
+        )
+    );
+    let codes = connect_codes(cfg.port, &cfg.token);
+    if codes.is_empty() {
+        println!("  http://<{}>:{}#{}", tr!("адрес этой машины", "this machine's address"), cfg.port, cfg.token);
+    }
+    for (code, kind) in &codes {
+        println!("  {code}   ({kind})");
+    }
+    println!("\n  {} {}", tr!("Данные:", "Data:"), dir.display());
 
-    if cfg.api_id == 0 || cfg.api_hash.len() != 32 || !dir.join("session.json").exists() {
-        println!("\nВход в Telegram не выполнен. Остановите сервер и запустите: online-eye-server login");
+    if needs_login(&cfg, &dir) {
+        println!(
+            "\n{} online-eye-server login",
+            tr!("Вход в Telegram не выполнен. Выполните:", "Not signed in to Telegram. Run:")
+        );
+        println!("({} docker compose run --rm online-eye login)", tr!("в Docker:", "in Docker:"));
         std::future::pending::<()>().await;
     }
     let (client, updates) = connect(&dir, cfg.api_id);
@@ -618,14 +724,25 @@ async fn run(dir: PathBuf, rt: tokio::runtime::Handle) -> Result<(), String> {
         Ok(true) => {}
         Ok(false) => {
             *srv.telegram.lock().unwrap() = "not_logged_in";
-            println!("\nСессия недействительна. Выполните: online-eye-server login");
+            println!("\n{} online-eye-server login", tr!("Сессия недействительна. Выполните:", "The session is invalid. Run:"));
             std::future::pending::<()>().await;
         }
-        Err(e) => eprintln!("Telegram пока недоступен ({}), продолжаю попытки…", err_text(&e)),
+        Err(e) => eprintln!(
+            "{} ({})…",
+            tr!("Telegram пока недоступен, продолжаю попытки", "Telegram is unreachable for now, retrying"),
+            err_text(&e)
+        ),
     }
     *srv.client.lock().unwrap() = Some(client);
     *srv.telegram.lock().unwrap() = "ok";
-    println!("  Слежу за: {} чел., опрос каждые {} мс\n", srv.targets.lock().unwrap().len(), cfg.interval_ms);
+    let n = srv.targets.lock().unwrap().len();
+    println!(
+        "  {}\n",
+        tr!(
+            format!("Слежу за: {n} чел. Частота опроса подстраивается сама (старт — {} мс).", cfg.interval_ms),
+            format!("Watching {n} people. Poll rate adapts by itself (starting at {} ms).", cfg.interval_ms)
+        )
+    );
     tokio::spawn(consume_updates(srv.clone(), updates));
     track_loop(srv).await;
     std::future::pending::<()>().await;
@@ -633,17 +750,31 @@ async fn run(dir: PathBuf, rt: tokio::runtime::Handle) -> Result<(), String> {
 }
 
 fn usage() {
-    println!(
-        "Online Eye Server {VERSION}\n\n\
-         Команды:\n  \
-         login      вход в Telegram (один раз)\n  \
-         run        запуск слежки и API (по умолчанию)\n  \
-         token      показать токен для приложения\n  \
-         add @user  добавить человека\n  \
-         list       список людей\n\n\
-         Переменные: OE_DATA (папка данных, ./data), OE_PORT (8787), OE_INTERVAL_MS (5000),\n\
-         OE_TOKEN, TG_API_ID, TG_API_HASH"
-    );
+    if ru() {
+        println!(
+            "Online Eye Server {VERSION}\n\n\
+             Команды:\n  \
+             run        запуск слежки и API (по умолчанию; при первом запуске — вход в Telegram)\n  \
+             login      вход в Telegram\n  \
+             token      показать токен для приложения\n  \
+             add @user  добавить человека\n  \
+             list       список людей\n\n\
+             Переменные: OE_DATA (папка данных, ./data), OE_PORT (8787), OE_INTERVAL_MS (стартовый интервал, 5000),\n\
+             OE_TOKEN, OE_LANG (ru/en), TG_API_ID, TG_API_HASH"
+        );
+    } else {
+        println!(
+            "Online Eye Server {VERSION}\n\n\
+             Commands:\n  \
+             run        start tracking + API (default; signs in to Telegram on first launch)\n  \
+             login      sign in to Telegram\n  \
+             token      print the token for the app\n  \
+             add @user  watch someone\n  \
+             list       list watched people\n\n\
+             Variables: OE_DATA (data folder, ./data), OE_PORT (8787), OE_INTERVAL_MS (starting interval, 5000),\n\
+             OE_TOKEN, OE_LANG (ru/en), TG_API_ID, TG_API_HASH"
+        );
+    }
 }
 
 fn main() {
@@ -652,7 +783,7 @@ fn main() {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio");
     let handle = rt.handle().clone();
     let res = match args.get(1).map(String::as_str).unwrap_or("run") {
-        "login" => rt.block_on(login(dir)),
+        "login" => rt.block_on(login(dir, false)),
         "run" => rt.block_on(run(dir, handle)),
         "token" => {
             let c = load_cfg(&dir);
@@ -673,12 +804,13 @@ fn main() {
                 rt.block_on(async move {
                     let cfg = load_cfg(&dir);
                     if cfg.api_id == 0 {
-                        return Err("Сначала выполните login".to_string());
+                        return Err(tr!("Сначала выполните login", "Run login first").to_string());
                     }
                     let (client, _u) = connect(&dir, cfg.api_id);
                     let acc = AccountDir(dir.clone());
                     let srv = Srv {
                         hb: None,
+                        pace_ms: Mutex::new(cfg.interval_ms),
                         cfg: Mutex::new(cfg),
                         client: Mutex::new(Some(client)),
                         targets: Mutex::new(acc.load_targets()),
@@ -690,14 +822,20 @@ fn main() {
                     let t = resolve(&srv, &q).await?;
                     let name = t.name.clone();
                     if srv.add(t) {
-                        println!("Добавлен: {name}. Перезапустите сервер, если он уже работает.");
+                        println!(
+                            "{}",
+                            tr!(
+                                format!("Добавлен: {name}. Перезапустите сервер, если он уже работает."),
+                                format!("Added: {name}. Restart the server if it is already running.")
+                            )
+                        );
                     } else {
-                        println!("{name} уже в списке");
+                        println!("{name} {}", tr!("уже в списке", "is already on the list"));
                     }
                     Ok(())
                 })
             }
-            None => Err("Использование: online-eye-server add @username".into()),
+            None => Err(tr!("Использование:", "Usage:").to_string() + " online-eye-server add @username"),
         },
         _ => {
             usage();
@@ -705,7 +843,11 @@ fn main() {
         }
     };
     if let Err(e) = res {
-        eprintln!("Ошибка: {e}");
+        eprintln!("{} {e}", tr!("Ошибка:", "Error:"));
+        // Started by double-click: keep the window open so the message can be read.
+        if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            prompt(tr!("\nНажмите Enter, чтобы закрыть…", "\nPress Enter to close…"));
+        }
         std::process::exit(1);
     }
 }

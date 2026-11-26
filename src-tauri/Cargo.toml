@@ -1,11 +1,11 @@
 [package]
 name = "online-eye"
-version = "1.5.0"
+version = "1.6.0"
 description = "Online Eye - Telegram and Discord online status tracker"
 authors = ["Online Eye"]
 license = "MIT"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.82"
 
 [lib]
 name = "online_eye_lib"

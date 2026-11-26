@@ -2,7 +2,7 @@
 #   cd server
 #   docker compose run --rm online-eye login     # one-time Telegram login
 #   docker compose up -d                         # start, restarts automatically
-#   docker compose run --rm online-eye token     # token for the apps
+#   docker compose logs -f                       # connection code for the apps + live log
 #
 # Optional: Cloudflare Tunnel (free HTTPS address, no open ports, no static IP).
 #   Create a tunnel in the Cloudflare dashboard (Zero Trust → Networks → Tunnels),
@@ -20,7 +20,8 @@ services:
     volumes:
       - ./data:/data
     environment:
-      - OE_INTERVAL_MS=5000
+      - OE_INTERVAL_MS=5000        # starting poll interval; it then adapts by itself
+      # - OE_LANG=ru               # console messages in Russian (default: system language)
       # Optional: API key instead of typing it during login
       # - TG_API_ID=123456
       # - TG_API_HASH=0123456789abcdef0123456789abcdef

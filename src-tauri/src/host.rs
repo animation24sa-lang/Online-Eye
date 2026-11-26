@@ -111,7 +111,7 @@ impl Host for AppHost {
             "telegram": telegram,
             "me": c.me,
             "targets": n,
-            "interval_ms": c.settings.bg_ms,
+            "interval_ms": if c.poll_ms == 0 { 2_000 } else { c.poll_ms },
             "now": now_ms(),
         })
     }

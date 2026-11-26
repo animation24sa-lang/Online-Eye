@@ -74,6 +74,8 @@ pub struct Config {
     pub guest: bool,
     /// Discord bot token (for watching Discord presence).
     pub discord_token: String,
+    /// Learned Telegram polling interval (see tracker::Pace); 0 = not learned yet.
+    pub poll_ms: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

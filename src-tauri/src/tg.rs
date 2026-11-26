@@ -406,10 +406,26 @@ pub fn start_tracking(app: &AppHandle) {
     tauri::async_runtime::spawn(track_loop(app.clone(), gen));
 }
 
-fn base_interval(core: &Core) -> Duration {
-    let s = core.cfg.lock().unwrap().settings.clone();
-    let ms = if core.fg.load(SeqCst) { s.fg_ms } else { s.bg_ms };
-    Duration::from_millis(ms.clamp(500, 600_000))
+/// Fastest we ever poll. Telegram's own timestamps make exits exact anyway:
+/// an offline status carries the precise "was online" time.
+const POLL_FLOOR_MS: u64 = 1_000;
+/// On a phone in the background we keep a little slower pace to spare the battery.
+const POLL_FLOOR_BG_MOBILE_MS: u64 = 3_000;
+
+fn targets_empty(core: &Core) -> bool {
+    !core.targets.lock().unwrap().iter().any(|t| !t.guest)
+}
+
+fn save_pace(core: &Core, pace: &tracker::Pace) {
+    let changed = {
+        let mut c = core.cfg.lock().unwrap();
+        let old = c.poll_ms;
+        c.poll_ms = pace.ms();
+        old != c.poll_ms
+    };
+    if changed {
+        let _ = core.save_cfg();
+    }
 }
 
 async fn track_loop(app: AppHandle, gen: u64) {
@@ -418,8 +434,8 @@ async fn track_loop(app: AppHandle, gen: u64) {
     let mut last_state = Instant::now();
     let mut last_alive: Option<Instant> = None;
     let mut avatars_checked = false;
-    // Extra delay added after Telegram asks us to slow down; decays on success.
-    let mut boost_ms: u64 = 0;
+    // As fast as Telegram allows without forced pauses; learned across launches.
+    let mut pace = tracker::Pace::new(core.cfg.lock().unwrap().poll_ms, POLL_FLOOR_MS);
     loop {
         if core.gen.load(SeqCst) != gen {
             return;
@@ -478,10 +494,12 @@ async fn track_loop(app: AppHandle, gen: u64) {
             return;
         }
         set_net(&app, ok, pause.map(|d| d.as_secs()));
-        if pause.is_some() {
-            boost_ms = (boost_ms * 2).clamp(1000, 15_000);
-        } else if ok {
-            boost_ms = boost_ms.saturating_sub(100);
+        if let Some(d) = pause {
+            pace.flood(d.as_secs());
+            save_pace(&core, &pace);
+        } else if ok && !targets_empty(&core) && pace.ok() {
+            // Only real polls count as "calm": an empty list must not drift the pace down.
+            save_pace(&core, &pace);
         }
         if ok && !avatars_checked {
             avatars_checked = true;
@@ -496,7 +514,11 @@ async fn track_loop(app: AppHandle, gen: u64) {
         match pause {
             Some(d) => sleep(d).await,
             None => {
-                let wait = base_interval(&core) + Duration::from_millis(boost_ms);
+                let mut ms = pace.ms();
+                if core.mobile && !core.fg.load(SeqCst) {
+                    ms = ms.max(POLL_FLOOR_BG_MOBILE_MS);
+                }
+                let wait = Duration::from_millis(ms);
                 tokio::select! {
                     _ = sleep(wait) => {}
                     _ = core.wake.notified() => {}

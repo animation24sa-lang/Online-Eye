@@ -74,7 +74,8 @@ pub fn obs_from(status: Option<&grammers_tl_types::enums::UserStatus>, now: i64)
             }
         }
         Some(S::Offline(o)) => Obs::Offline(o.was_online as i64 * 1000),
-        Some(S::Recently(_)) => Obs::Hidden("recently"),
+        // by_me: hidden only because *you* hid your own last seen (Telegram's reciprocity rule).
+        Some(S::Recently(r)) => Obs::Hidden(if r.by_me { "by_me" } else { "recently" }),
         Some(S::LastWeek(_)) => Obs::Hidden("week"),
         Some(S::LastMonth(_)) => Obs::Hidden("month"),
         Some(S::Empty) | None => Obs::Hidden("long"),
@@ -162,9 +163,77 @@ pub fn step(st: &mut TState, obs: Obs, now: i64, hb: Option<i64>) -> Vec<Event> 
     ev
 }
 
+/// Adaptive polling pace: asks Telegram as often as it tolerates.
+///
+/// Telegram answers too-frequent requests with FLOOD_WAIT (a forced pause). Instead of
+/// a fixed rate we slow down a bit after every pause, so it does not repeat, and creep
+/// back up while things stay calm. The learned value is saved and reused next launch.
+#[derive(Clone, Copy, Debug)]
+pub struct Pace {
+    ms: u64,
+    floor: u64,
+    calm: u32,
+}
+
+impl Pace {
+    pub const CEIL: u64 = 60_000;
+    /// Successful polls in a row before we try going faster.
+    const CALM: u32 = 90;
+
+    pub fn new(start_ms: u64, floor: u64) -> Self {
+        let start = if start_ms == 0 { 2_000 } else { start_ms };
+        Self { ms: start.clamp(floor, Self::CEIL), floor, calm: 0 }
+    }
+    pub fn ms(&self) -> u64 {
+        self.ms
+    }
+    /// A successful poll. Returns true when the pace changed (worth saving).
+    pub fn ok(&mut self) -> bool {
+        self.calm += 1;
+        if self.calm < Self::CALM || self.ms <= self.floor {
+            return false;
+        }
+        self.calm = 0;
+        self.ms = (self.ms * 9 / 10).max(self.floor);
+        true
+    }
+    /// Telegram asked for a pause of `secs`: slow down so it does not happen again.
+    pub fn flood(&mut self, secs: u64) {
+        self.calm = 0;
+        let grown = if secs > 60 { self.ms * 2 } else { self.ms * 3 / 2 + 500 };
+        self.ms = grown.clamp(self.floor, Self::CEIL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pace_backs_off_and_recovers() {
+        let mut p = Pace::new(0, 1_000);
+        assert_eq!(p.ms(), 2_000);
+        p.flood(10);
+        assert_eq!(p.ms(), 3_500);
+        p.flood(600);
+        assert_eq!(p.ms(), 7_000);
+        // Speeds up again only after a long calm streak, never below the floor.
+        for _ in 0..89 {
+            assert!(!p.ok());
+        }
+        assert!(p.ok());
+        assert_eq!(p.ms(), 6_300);
+        for _ in 0..10_000 {
+            p.ok();
+        }
+        assert_eq!(p.ms(), 1_000);
+        let mut q = Pace::new(50, 1_000);
+        assert_eq!(q.ms(), 1_000);
+        for _ in 0..20 {
+            q.flood(3600);
+        }
+        assert_eq!(q.ms(), Pace::CEIL);
+    }
 
     fn st() -> TState {
         TState { live: Live::Unknown, last: None, reg: None }

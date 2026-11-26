@@ -72,7 +72,7 @@ function initials(name) {
 }
 const isNarrow = () => matchMedia('(max-width: 720px)').matches;
 const isTouch = () => matchMedia('(hover: none)').matches;
-const HIDDEN_TG = { recently: 'был(а) недавно', week: 'был(а) на этой неделе', month: 'был(а) в этом месяце', long: 'был(а) давно', empty: 'скрыто' };
+const HIDDEN_TG = { recently: 'был(а) недавно', by_me: 'был(а) недавно', week: 'был(а) на этой неделе', month: 'был(а) в этом месяце', long: 'был(а) давно', empty: 'скрыто' };
 const THEMES = [
   ['night', 'Ночь', '#0b0e14', '#3ddc84'],
   ['amoled', 'AMOLED', '#000000', '#34e07a'],
@@ -82,8 +82,6 @@ const THEMES = [
   ['crimson', 'Багровая', '#120a0c', '#ff4d6d']
 ];
 const SOUNDS = [['none', 'Без звука'], ['drop', 'Капля'], ['bell', 'Колокольчик'], ['chime', 'Перезвон'], ['pulse', 'Пульс'], ['glass', 'Стекло'], ['custom', 'Свой звук']];
-const FG_OPTS = [[500, '0,5 с'], [1000, '1 с'], [2000, '2 с'], [5000, '5 с']];
-const BG_OPTS = [[10000, '10 с'], [30000, '30 с'], [60000, '1 мин'], [300000, '5 мин']];
 const RANGES = [['7', '7 дней'], ['30', '30 дней'], ['90', '3 месяца'], ['all', 'Всё время'], ['custom', 'Свой']];
 
 /* ---------- state ---------- */
@@ -107,13 +105,9 @@ document.documentElement.dataset.theme =
 // outside apps at all, so they are not listed. Discord is planned (own bot).
 const MSGRS = [
   ['telegram', 'Telegram', 'm-telegram', 'active', '#29a9ea'],
-  ['discord', 'Discord', 'm-discord', 'active', '#5865f2'],
-  ['whatsapp', 'WhatsApp', 'm-whatsapp', 'closed', '#25d366']
+  ['discord', 'Discord', 'm-discord', 'active', '#5865f2']
 ];
 const msgrOf = id => MSGRS.find(m => m[0] === id) || MSGRS[0];
-// Messengers with real tracking (own list + journal) vs. info-only panels.
-const LIVE_MSGRS = ['telegram', 'discord'];
-const isInfoMsgr = id => !LIVE_MSGRS.includes(id);
 function msgrTheme(id) {
   return localStorage.getItem('oe-theme-' + id) || localStorage.getItem('theme') || 'night';
 }
@@ -185,16 +179,14 @@ function switchMsgr(id) {
   localStorage.setItem('oe-msgr', id);
   applyMsgrTheme(id);
   renderSwitch();
-  document.body.classList.toggle('other-msgr', isInfoMsgr(id));
   // Each messenger remembers its own selected person.
   S.selBy[prev] = S.selected;
   S.selected = S.selBy[id] ?? null;
   S.view = 'person';
   S.logs.clear();
   $('#btn-archive').style.display = id === 'telegram' && !S.guest ? '' : 'none';
-  if (id === 'telegram') loadTelegram();
-  else if (id === 'discord') showDiscord();
-  else renderOtherMsgr(id);
+  if (id === 'discord') showDiscord();
+  else loadTelegram();
 }
 function applyMsgrTheme(id) {
   const t = msgrTheme(id);
@@ -216,29 +208,6 @@ function openMsgrTheme(id) {
     localStorage.setItem('oe-theme-' + id, b.dataset.t);
     if (id === S.msgr) setTheme(b.dataset.t);
   }));
-}
-
-/** Info-only screen for a messenger that cannot be tracked (WhatsApp). */
-function renderOtherMsgr(id) {
-  closeSwitch();
-  const [, name, icon, , color] = msgrOf(id);
-  $('#count').textContent = '';
-  $('#net').style.display = 'none';
-  $('#guest-banner').hidden = true;
-  $('#list').innerHTML = `<button class="empty-list msgr-empty" id="msgr-empty"><svg style="color:${color}"><use href="#${icon}"/></svg><div>${esc(name)}<br>Наблюдение закрыто.<br><span class="link">почему</span></div></button>`;
-  $('#msgr-empty').onclick = () => { if (isNarrow()) slideIn(); };
-  $('#detail').innerHTML = `<div class="welcome"><button class="icon-btn back-btn msgr-back" id="msgr-back">${ic('i-back')}</button><div>
-    <svg class="big" style="color:${color}"><use href="#${icon}"/></svg>
-    <h2>${esc(name)}<span class="badge">закрыто</span></h2>
-    <div class="msgr-panel">
-      <p class="confirm-text">Невозможно подвязать ваши контакты по номеру телефона: за это WhatsApp может заблокировать ваш номер. Поэтому такую функцию мы закрыли.</p>
-      <div class="why-list">
-        <div><b>Без входа в аккаунт — никак.</b><span>WhatsApp показывает «в сети» только тем, кто вошёл в свой аккаунт, и только если человек это не скрыл. Со стороны, «просто по номеру», статус не виден никому.</span></div>
-        <div><b>Через ваш номер — риск бана.</b><span>Для этого нужен неофициальный клиент WhatsApp. WhatsApp находит такие клиенты и блокирует номера, иногда навсегда. Рисковать вашим номером мы не будем.</span></div>
-      </div>
-    </div></div></div>`;
-  const back = $('#msgr-back');
-  if (back) back.onclick = slideOut;
 }
 
 /* ---------- Discord ---------- */
@@ -838,11 +807,9 @@ async function showHome() {
   showScreen('home');
   if (msgrOf(S.msgr)[0] !== S.msgr) S.msgr = 'telegram';
   renderSwitch();
-  document.body.classList.toggle('other-msgr', isInfoMsgr(S.msgr));
   applyMsgrTheme(S.msgr);
   $('#btn-archive').style.display = S.msgr === 'telegram' && !S.guest ? '' : 'none';
   if (S.msgr === 'discord') return showDiscord();
-  if (S.msgr !== 'telegram') return renderOtherMsgr(S.msgr);
   return loadTelegram();
 }
 
@@ -1241,6 +1208,18 @@ function rowsWithGaps(sorted, d0, d1, enterFn) {
   return rows.join('');
 }
 
+/** Why a person with a hidden status has no visits (and what can be done). */
+function hiddenNoteHtml(p) {
+  const st = p.status || {};
+  if (st.kind !== 'hidden' || p.archived) return '';
+  if (st.hidden === 'by_me') {
+    return `<div class="hid-note warn">${ic('i-alert')}<div><b>Вы скрыли своё время захода — поэтому Telegram скрывает от вас и чужое.</b>
+      <span>Это правило взаимности Telegram. Откройте Telegram → <i>Настройки → Конфиденциальность → Время захода</i> и выберите «Все» — или добавьте этого человека в исключения «Всегда показывать». После этого заходы начнут записываться сами.</span></div></div>`;
+  }
+  return `<div class="hid-note">${ic('i-lock')}<div><b>${esc(p.name)} скрыл(а) от вас время захода и статус «в сети».</b>
+    <span>Telegram не сообщает, когда этот человек в сети, — никому, кроме тех, кому он сам разрешил. Поэтому заходов здесь нет: это не ошибка приложения, и обойти это нельзя. Если человек откроет статус, записи появятся сами — наблюдение продолжается.</span></div></div>`;
+}
+
 function renderDay(mode) {
   const p = personOf(S.selected);
   const body = $('#d-body');
@@ -1254,7 +1233,7 @@ function renderDay(mode) {
   if (mode === 'full' || !S.keys) {
     mode = 'full';
     S.keys = new Set(inDay.map(s => s.type + s.start));
-    body.innerHTML = `
+    body.innerHTML = `${hiddenNoteHtml(p)}
       <div class="stats" id="d-stats"></div>
       <div class="day-bar"><div class="days" id="d-days"></div>
         <label class="date-pick" title="Открыть любую дату"><input type="date" id="d-date"></label></div>
@@ -1677,6 +1656,11 @@ function onAdded(t, open) {
   S.archive.delete(t.id);
   renderList(false, t.id);
   toast(`${t.name} — наблюдение включено`, 'ok');
+  if (t.status?.kind === 'hidden') {
+    setTimeout(() => toast(t.status.hidden === 'by_me'
+      ? 'Вы скрыли своё время захода — Telegram скрывает и чужое. Подробности — в карточке человека.'
+      : `${t.name} скрыл(а) статус «в сети» — Telegram не показывает его заходы.`), 600);
+  }
   if (open || (!S.selected && !isNarrow())) { S.logs.delete(t.id); select(t.id); }
 }
 
@@ -2021,19 +2005,13 @@ function openSettings() {
   const desk = S.platform !== 'android';
   const guest = S.guest;
   const sw = (k, title, sub) => `<div class="toggle-row"><div>${title}<small>${sub}</small></div><button class="switch ${S.settings[k] ? 'on' : ''}" data-k="${k}"></button></div>`;
-  const segRow = (k, title, sub, opts) => `<div class="seg-row"><div>${title}<small>${sub}</small></div>
-    <div class="seg" data-k="${k}">${opts.map(([v, n]) => `<button data-v="${v}" class="${Number(S.settings[k]) === v ? 'sel' : ''}">${n}</button>`).join('')}</div></div>`;
   const me = S.me || {};
   const m = modal(`<div class="m-head"><h3>Настройки</h3><button class="icon-btn" data-close>${ic('i-x')}</button></div>
     <div class="m-body">
       <div class="sec">Тема</div>
       <div class="themes">${THEMES.map(([k, n, bg, ac]) => `<button class="theme-opt ${document.documentElement.dataset.theme === k ? 'sel' : ''}" data-t="${k}">
         <div class="sw" style="background:${bg};border:1px solid rgba(128,128,128,.25)"><i style="background:${ac};box-shadow:0 0 10px ${ac}"></i></div>${n}</button>`).join('')}</div>
-      ${guest ? '' : `<div class="sec">Обновление статуса</div>
-        ${segRow('fg_ms', 'Когда приложение открыто', 'Как часто спрашивать Telegram', FG_OPTS)}
-        ${segRow('bg_ms', desk ? 'В фоне и в трее' : 'В фоне', 'Экономит трафик и батарею', BG_OPTS)}
-        <p class="note-small">Входы контактов Telegram присылает сам и мгновенно — опрос нужен для остальных. Если Telegram попросит паузу, приложение само сбавит темп.</p>
-      <div class="sec">Уведомления</div>
+      ${guest ? '' : `<div class="sec">Уведомления</div>
         ${sw('notify', 'Сообщать о входе в сеть', 'Свой звук и громкость для человека — колокольчик в его карточке')}
         <div class="vol-row"><div>Громкость<small>Для всех, у кого не задана своя</small></div>
           <input type="range" class="range" id="s-vol" min="0" max="150" step="5" value="${S.settings.volume ?? 100}"><b class="mono" id="s-vol-v">${S.settings.volume ?? 100}%</b></div>
@@ -2101,12 +2079,6 @@ function openSettings() {
     b.classList.toggle('on', v);
     try { await invoke('set_setting', { key: k, value: v }); S.settings[k] = v; }
     catch (e) { b.classList.toggle('on', !v); toast(errText(e), 'err'); }
-  }));
-  $$('.seg[data-k]', m.el).forEach(g => (g.onclick = e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    $$('button', g).forEach(x => x.classList.toggle('sel', x === b));
-    save(g.dataset.k, Number(b.dataset.v));
   }));
   const drawSounds = () => {
     const box = $('#s-sounds', m.el);

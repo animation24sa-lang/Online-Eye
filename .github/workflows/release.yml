@@ -103,8 +103,8 @@ jobs:
             name: online-eye-server-linux-x86_64
           - os: ubuntu-24.04-arm
             name: online-eye-server-linux-arm64
-          - os: windows-latest
-            name: online-eye-server-windows.exe
+          # No Windows server build: on Windows the app itself does this
+          # ("Work as a server" checkbox in Settings).
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -141,3 +141,14 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          body: |
+            **Какой файл скачать · Which file to download**
+
+            | | Русский | English |
+            |---|---|---|
+            | `Online.Eye_*_x64-setup.exe` | Windows 10/11 — установщик (рекомендуется) | Windows 10/11 — installer (recommended) |
+            | `OnlineEye-portable.exe` | Windows без установки | Windows, no install |
+            | `OnlineEye-android.apk` | Android 7+ | Android 7+ |
+            | `online-eye-server-linux-*` | Сервер 24/7 для VPS / Raspberry Pi (необязательно) | 24/7 server for a VPS / Raspberry Pi (optional) |
+
+            Ничего дополнительно ставить не нужно · Nothing else to install.
